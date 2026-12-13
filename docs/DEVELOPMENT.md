@@ -27,11 +27,15 @@ To work without touching live data, run the app against the Firebase Local Emula
 
 `npm.cmd run test:rules` starts the emulators, runs the security rules tests in `tests/firestore.rules.test.mjs`, and the end-to-end billing test in `tests/lifecycle.test.mjs`, and shuts them down. The rules tests sign in as an administrator, two sales representatives, an inactive account, an invited person, and a signed-out visitor, and check who can read and change clients, contacts, deals and their notes, milestones, billing statements, invites, and the statement counter. The lifecycle test runs the app's own service code through client → USD deal → milestone payments → billing statement → cancel → reissue → paid. They use Node's built-in test runner and the app's own Firebase library, so there is nothing extra to install. Run them before publishing `firestore.rules`.
 
+`npm.cmd run test:e2e` runs the browser tests in `tests/e2e/` with Playwright. It starts the emulators, starts the app in emulator mode on port 5175, and drives it in the installed Google Chrome (no browser download). `billing-flow.spec.mjs` signs in as the administrator and goes through the screens: add a client, open a deal from the client's panel, mark it Closed Won, save a 30 / 40 / 30 schedule, mark the first payment ready, issue the billing statement, and mark it paid. `sales-rep.spec.mjs` checks that a sales representative sees only their own deals, no Team page, and no Mark as Paid button, while an administrator sees every deal. When a test fails, its screenshot and trace are saved in `test-results/`; open a trace with `npx playwright show-trace <file>`.
+
+`npm.cmd run test:reads` is the Firestore read benchmark (`tests/read-budget.test.mjs`). It seeds about a year of records (120 clients, 240 deals, 465 payments, 300 billing statements, 2 administrators and 5 sales representatives), opens the app's own live listeners, and prints the reads one sign-in costs for each role. It then projects a busy day (everyone opens the app 4 times, 150 changes reach 7 open sessions) and fails if that passes half of the free plan's 50,000 reads a day. It also checks that the two composite indexes the sales representatives' deal queries need are in `firestore.indexes.json`. The last run: 953 reads per administrator sign-in, 286 per sales representative, about 14,400 reads on a busy day (29% of the free limit).
+
 ## Automatic checks and deploys
 
 GitHub Actions runs `.github/workflows/ci.yml`:
 
-- **Every pull request to `main`** (and every push to `main`): installs dependencies, runs lint, builds the app, and runs the security rules tests on the emulators. The result shows as a check on the pull request.
+- **Every pull request to `main`** (and every push to `main`): installs dependencies, runs lint, builds the app, and runs the security rules tests, the read benchmark, and the browser tests on the emulators. The result shows as a check on the pull request.
 - **Every push to `main`**, only after those checks pass: deploys the website, `firestore.rules`, and `firestore.indexes.json` to the `crm-eacomm` project. Merging a pull request counts as a push.
 
 The deploy step needs a service account key, added once as a repository secret:
