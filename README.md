@@ -288,7 +288,7 @@ Project documentation:
 The **[developer guide](docs/DEVELOPMENT.md)** covers:
 
 - the emulators and their test accounts;
-- the security rules tests;
+- the security rules tests, the browser tests, and the read benchmark;
 - CI and automatic deploys;
 - Firebase setup;
 - statement numbering;

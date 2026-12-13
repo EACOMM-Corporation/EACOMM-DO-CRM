@@ -41,7 +41,8 @@ EACOMM CRM is written in **JavaScript (ES modules)** with **JSX** for the screen
 | **Node.js** 24 and npm | Installing packages and running the scripts in `package.json` |
 | **oxlint** | Fast linting of every JavaScript file (`npm run lint`) |
 | **Firebase CLI** and **Emulator Suite** | Running Authentication and Firestore locally (`npm run emulators`) so development and tests never touch live data |
-| `node:test` + the Firebase SDK on the emulators | 37 automated tests of the security rules and of a full deal-to-payment lifecycle (`npm run test:rules`) |
+| `node:test` + the Firebase SDK on the emulators | 37 automated tests of the security rules and of a full deal-to-payment lifecycle (`npm run test:rules`), plus the Firestore read benchmark (`npm run test:reads`) |
+| **Playwright** | Browser tests that click through the main flow and the sales-rep limits in Chrome (`npm run test:e2e`) |
 | **Git** and **GitHub** | Version control, branches and pull requests |
 | **GitHub Actions** | Lint, build and tests on every pull request; automatic deploy to Firebase on every merge to `main` |
 | VS Code | Editor; reads the JSDoc types for autocomplete |
@@ -57,6 +58,8 @@ EACOMM CRM is written in **JavaScript (ES modules)** with **JSX** for the screen
 | `npm run build` | Builds the production app into `dist/` |
 | `npm run lint` | Checks the code with oxlint |
 | `npm run test:rules` | Runs the security rules and lifecycle tests on the emulators |
+| `npm run test:reads` | Measures Firestore reads per sign-in and checks a busy day against the free limit |
+| `npm run test:e2e` | Runs the Playwright browser tests on the emulators |
 
 ## Browser support
 
