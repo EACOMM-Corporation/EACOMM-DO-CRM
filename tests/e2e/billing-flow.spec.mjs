@@ -51,8 +51,11 @@ test('client to paid billing statement', async ({ page }) => {
   if (await drawer.isVisible()) await drawer.getByRole('button', { name: 'Close' }).first().click()
 
   // 6. The client pays: record it on Billing Statements.
+  // Statements are grouped by client: open the client's group, then find the deal's statement.
   await openPage(page, 'Billing Statements')
-  const statement = page.getByRole('row', { name: new RegExp(CLIENT) })
+  const clientGroup = page.getByRole('button', { name: new RegExp(CLIENT) })
+  if ((await clientGroup.getAttribute('aria-expanded')) !== 'true') await clientGroup.click()
+  const statement = page.getByRole('row', { name: new RegExp(DEAL) })
   await expect(statement).toContainText('Issued')
   await statement.getByRole('button', { name: 'Mark as Paid' }).click()
   await modal.getByLabel('Payment reference (optional)').fill('OR-2026-0001')
