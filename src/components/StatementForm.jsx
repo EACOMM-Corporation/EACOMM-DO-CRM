@@ -1,8 +1,8 @@
 // "Create billing statement" form (UI component), shown in a modal. Picks a deal, its
-// ready-to-bill milestones and a due date; the parent issues the statement with
+// ready-to-bill milestones, whether the amounts are VAT inclusive or exclusive, and a due date; the parent issues the statement with
 // services/billing.js createStatement. Exports the StatementForm component.
 import { useState } from 'react'
-import { addDays, daysBetween, DEFAULT_TERM_DAYS, termWords } from '../lib/statements.js'
+import { addDays, daysBetween, DEFAULT_TERM_DAYS, termWords, vatBreakdown } from '../lib/statements.js'
 import { currencyOf, formatAmount } from '../lib/currency.js'
 import { Money } from './ui.jsx'
 import { shareOf } from '../lib/milestoneSchedule.js'
@@ -18,7 +18,7 @@ import { shareOf } from '../lib/milestoneSchedule.js'
  * @param {(value: any) => string} props.formatDate
  * @param {boolean} props.busy
  * @param {string} [props.error]
- * @param {(input: { dealId: string, milestoneIds: string[], dueDate: string }) => void} props.onSave
+ * @param {(input: { dealId: string, milestoneIds: string[], dueDate: string, vatMode: 'inclusive'|'exclusive' }) => void} props.onSave
  * @param {() => void} props.onCancel
  * @param {string} [props.initialDealId]       Deal to preselect.
  * @param {string} [props.initialMilestoneId]  Milestone to preselect (only that one is ticked).
@@ -33,12 +33,13 @@ export default function StatementForm({ deals, readyMilestonesFor, today, format
   })
   const [dueDate, setDueDate] = useState(addDays(today, DEFAULT_TERM_DAYS))
   const [checked, setChecked] = useState(false)
+  const [vatMode, setVatMode] = useState('inclusive')
 
   const deal = deals.find(d => d.id === dealId)
   const ready = deal ? readyMilestonesFor(deal.id) : []
   const selected = ready.filter(m => picked.includes(m.id))
   const currency = currencyOf(deal)
-  const total = Math.round(selected.reduce((sum, m) => sum + (Number(m.amount) || 0), 0) * 100) / 100
+  const vat = vatBreakdown(selected.reduce((sum, m) => sum + (Number(m.amount) || 0), 0), vatMode)
   const termDays = daysBetween(today, dueDate)
 
   function chooseDeal(id) {
@@ -51,7 +52,7 @@ export default function StatementForm({ deals, readyMilestonesFor, today, format
     event.preventDefault()
     setChecked(true)
     if (!deal || !selected.length || !dueDate || termDays === null || termDays < 0) return
-    onSave({ dealId: deal.id, milestoneIds: selected.map(m => m.id), dueDate })
+    onSave({ dealId: deal.id, milestoneIds: selected.map(m => m.id), dueDate, vatMode })
   }
 
   return (
@@ -83,6 +84,15 @@ export default function StatementForm({ deals, readyMilestonesFor, today, format
         </fieldset>
       )}
 
+      <div className="statement-vat">
+        <span id="statement-vat-label">VAT (12%)</span>
+        <div className="pipeline-view-switch" role="group" aria-labelledby="statement-vat-label">
+          <button type="button" aria-pressed={vatMode === 'inclusive'} onClick={() => setVatMode('inclusive')}>VAT inclusive</button>
+          <button type="button" aria-pressed={vatMode === 'exclusive'} onClick={() => setVatMode('exclusive')}>VAT exclusive</button>
+        </div>
+        <small>{vatMode === 'inclusive' ? 'The milestone amounts already include 12% VAT.' : '12% VAT is added on top of the milestone amounts.'}</small>
+      </div>
+
       <div className="statement-dates">
         <label className="field">
           <span>Due date</span>
@@ -97,8 +107,14 @@ export default function StatementForm({ deals, readyMilestonesFor, today, format
 
       {deal && selected.length > 0 && (
         <div className="statement-total">
-          <span>Total amount due · {selected.length} {selected.length === 1 ? 'milestone' : 'milestones'}</span>
-          <b>{formatAmount(total, currency)}</b>
+          <dl className="statement-vat-lines">
+            <div><dt>{vatMode === 'inclusive' ? 'Amount net of VAT' : 'Subtotal (VAT exclusive)'}</dt><dd>{formatAmount(vat.net, currency)}</dd></div>
+            <div><dt>{vatMode === 'inclusive' ? 'VAT (12%), included' : 'Add: VAT (12%)'}</dt><dd>{formatAmount(vat.vat, currency)}</dd></div>
+          </dl>
+          <div className="statement-total-due">
+            <span>Total amount due · {selected.length} {selected.length === 1 ? 'milestone' : 'milestones'}</span>
+            <b>{formatAmount(vat.total, currency)}</b>
+          </div>
         </div>
       )}
       <p className="form-note">The statement gets the next number automatically and cannot be edited after it is issued. If something is wrong, cancel it and issue a new one.</p>

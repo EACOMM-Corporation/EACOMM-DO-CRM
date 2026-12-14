@@ -77,6 +77,10 @@ test('a USD deal goes from lead to fully paid, with a cancelled statement on the
   let statement = await read(`invoices/${first.id}`)
   assert.equal(statement.status, 'Issued')
   assert.equal(statement.amount, 10000)
+  // VAT inclusive by default: the 10,000 already contains 12% VAT.
+  assert.equal(statement.vat_mode, 'inclusive')
+  assert.equal(statement.vat_net, 8928.57)
+  assert.equal(statement.vat_amount, 1071.43)
   assert.equal(statement.currency, 'USD')
   assert.equal(statement.payment_days, 20)
   assert.deepEqual(statement.items.map(item => item.name), ['Downpayment', 'Turnover'])
@@ -90,8 +94,14 @@ test('a USD deal goes from lead to fully paid, with a cancelled statement on the
   for (const m of scheduled) assert.equal((await read(`milestones/${m.id}`)).status, 'Ready to Invoice')
   await assert.rejects(billing.cancelStatement({ statement: { id: first.id }, user: rep }), /Only issued/)
 
-  // 5. Reissued with the next number. The rep cannot mark it paid.
-  const second = await billing.createStatement({ dealId, milestoneIds: scheduled.map(m => m.id), dueDate, user: rep })
+  // 5. Reissued with the next number, VAT exclusive (12% added). The rep cannot mark it paid.
+  const second = await billing.createStatement({ dealId, milestoneIds: scheduled.map(m => m.id), dueDate, vatMode: 'exclusive', user: rep })
+  statement = await read(`invoices/${second.id}`)
+  assert.equal(statement.vat_mode, 'exclusive')
+  assert.equal(statement.vat_net, 10000)
+  assert.equal(statement.vat_amount, 1200)
+  assert.equal(statement.amount, 11200)
+  await assert.rejects(billing.createStatement({ dealId, milestoneIds: [], dueDate, vatMode: 'zero', user: rep }))
   assert.notEqual(second.number, first.number)
   await assert.rejects(billing.markPaid({ statement: { id: second.id }, usdRate: 58, user: rep }))
 
@@ -100,8 +110,8 @@ test('a USD deal goes from lead to fully paid, with a cancelled statement on the
   await billing.markPaid({ statement: { id: second.id }, paymentReference: 'OR-2001', usdRate: 58, user: admin })
   statement = await read(`invoices/${second.id}`)
   assert.equal(statement.status, 'Paid')
-  assert.equal(statement.amount_php, 580000)
+  assert.equal(statement.amount_php, 649600)
   for (const m of scheduled) assert.equal((await read(`milestones/${m.id}`)).status, 'Paid')
-  assert.equal((await read('clients/acme')).total_billed_php, 580000)
+  assert.equal((await read('clients/acme')).total_billed_php, 649600)
   await assert.rejects(billing.cancelStatement({ statement: { id: second.id }, user: admin }), /Only issued/)
 })

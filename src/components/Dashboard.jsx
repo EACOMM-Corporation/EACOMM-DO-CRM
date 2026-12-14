@@ -365,6 +365,9 @@ export default function Dashboard({profile,onLogout}){
  const [billingError, setBillingError] = useState('')
  const [paymentInvoice, setPaymentInvoice] = useState(null)
  const [invoiceFilter, setInvoiceFilter] = useState('All')
+ // Billing Statements page: one client (or all), and the year the Collections panel covers.
+ const [invoiceClient, setInvoiceClient] = useState('All')
+ const [collectionYear, setCollectionYear] = useState(() => manilaToday().slice(0, 4))
  const [milestoneTab, setMilestoneTab] = useState('All')
  const [milestoneQuery, setMilestoneQuery] = useState('')
  const [dealClientPreset, setDealClientPreset] = useState('')
@@ -415,7 +418,7 @@ export default function Dashboard({profile,onLogout}){
  const analytics = buildWorkspaceAnalytics({ deals: phpDeals, invoices: phpStatements, milestones: phpMilestones, today })
  const usdInUse = visibleDeals.some(d => currencyOf(d) === 'USD')
  const rateNote = `USD amounts are shown in PHP at ₱${rate.toFixed(2)} per US$1${rateInfo.asOf ? ` (rate of ${date(rateInfo.asOf)})` : ''}${rateInfo.source === 'fallback' ? ' — an estimate, the live rate could not be loaded' : ''}.`
- const { outstanding, overdueCount: overdueInvoices, overdueValue, paidValue } = analytics.billing
+ const { paidValue } = analytics.billing
  const activeClients = visibleClients.filter(c => !c.archived)
  const clientFigures = [
   { label: 'Active clients', icon: Users, value: activeClients.length },
@@ -594,9 +597,9 @@ export default function Dashboard({profile,onLogout}){
   })
  }
 
- async function createStatement({ dealId, milestoneIds, dueDate }) {
+ async function createStatement({ dealId, milestoneIds, dueDate, vatMode }) {
   await runBillingAction(async () => {
-   const result = await billing.createStatement({ dealId, milestoneIds, dueDate, user: profile })
+   const result = await billing.createStatement({ dealId, milestoneIds, dueDate, vatMode, user: profile })
    // closeBillingModal waits for the action to finish, so close directly here.
    setModal('')
    setStatementPreset({ dealId: '', milestoneId: '' })
@@ -763,7 +766,25 @@ export default function Dashboard({profile,onLogout}){
  const companyKeys = companyGroups.map(group => group.key).join('|')
  useEffect(() => { if (milestoneFiltering) setOpenCompanies(new Set(companyKeys.split('|'))) }, [milestoneFiltering, companyKeys])
  const milestonePager = usePagination(companyGroups, 15)
- const tableInvoices = showArchived.invoices ? archivedInvoices : visibleInvoices
+ // Per client: the cards, the Collections panel, the table and the exports follow the chosen client.
+ const statementClientKey = s => s.client_id || s.client_name || 'no-client'
+ const statementClients = [...ownInvoices.reduce((map, s) => {
+  const key = statementClientKey(s)
+  const entry = map.get(key) ?? { key, name: s.client_name || 'No client', count: 0 }
+  if (!s.archived) entry.count += 1
+  return map.set(key, entry)
+ }, new Map()).values()].sort((a, b) => a.name.localeCompare(b.name))
+ const clientKey = statementClients.some(c => c.key === invoiceClient) ? invoiceClient : 'All'
+ const clientName = statementClients.find(c => c.key === clientKey)?.name
+ const byClient = s => clientKey === 'All' || statementClientKey(s) === clientKey
+ const clientStatements = phpStatements.filter(byClient)
+ const pageBilling = buildWorkspaceAnalytics({ deals: [], milestones: [], invoices: clientStatements, today }).billing
+ // Collections by year: what was billed in the year (by issue date) and how much of it is collected.
+ const issueYear = s => String(s.issue_date ?? '').slice(0, 4)
+ const thisYear = manilaToday().slice(0, 4)
+ const collectionYears = [...new Set([thisYear, ...clientStatements.map(issueYear).filter(y => /^\d{4}$/.test(y))])].sort().reverse()
+ const yearBilling = buildWorkspaceAnalytics({ deals: [], milestones: [], invoices: collectionYear === 'All' ? clientStatements : clientStatements.filter(s => issueYear(s) === collectionYear), today }).billing
+ const tableInvoices = (showArchived.invoices ? archivedInvoices : visibleInvoices).filter(byClient)
  const shownInvoices = invoiceFilter === 'All' ? tableInvoices : tableInvoices.filter(inv => invoiceStatus(inv) === invoiceFilter)
  const invoiceSort = useSort(shownInvoices, {
   number: inv => inv.invoice_number, client: inv => inv.client_name, issued: inv => inv.issue_date, due: inv => inv.due_date,
@@ -773,7 +794,7 @@ export default function Dashboard({profile,onLogout}){
  const overviewSourceStatus = recordsStatus(overviewCollections, sourceStates)
  const reportTotalsReady = recordsStatus(reportTotalsCollections, sourceStates) === 'ready'
 
- const invoicesDefinition = () => invoicesReport(shownInvoices, { statusFor: invoiceStatus, filter: invoiceFilter, rate, archived: showArchived.invoices })
+ const invoicesDefinition = () => invoicesReport(shownInvoices, { statusFor: invoiceStatus, filter: invoiceFilter, client: clientName, rate, archived: showArchived.invoices })
  const dealsDefinition = () => dealsReport(visibleDeals, deal => accountLabel(deal.assignee_name), rate)
 
  // --- Exports: Excel (lib/xlsx.js), CSV (lib/reports.js) and PDF (lib/invoicePdf.js, loaded on demand) ---
@@ -793,7 +814,7 @@ export default function Dashboard({profile,onLogout}){
  async function exportInvoicesPdf() {
   try {
    const { downloadInvoicesPdf } = await import('../lib/invoicePdf.js')
-   await downloadInvoicesPdf(shownInvoices, { filter: invoiceFilter, statusFor: invoiceStatus, rate, archived: showArchived.invoices })
+   await downloadInvoicesPdf(shownInvoices, { filter: invoiceFilter, client: clientName, statusFor: invoiceStatus, rate, archived: showArchived.invoices })
   } catch (error) {
    warn('Could not export the PDF: ' + error.message)
   }
@@ -961,19 +982,35 @@ export default function Dashboard({profile,onLogout}){
  {page === 'Billing Statements' && (
   <>
    <PageHeader title="Billing Statements" sub="Issued billing statements, collections, and what is still owed (totals in PHP)." action={() => openStatementForm()} actionLabel="Create billing statement" />
+   {statementClients.length > 0 && (
+    <div className="invoice-client-filter">
+     <span>Client</span>
+     <DashboardDropdown label={clientName ?? 'All clients'} accessibleLabel={`Show billing statements for ${clientName ?? 'all clients'}`}
+      options={[{ key: 'All', name: 'All clients', count: visibleInvoices.length }, ...statementClients].map(client => ({
+       label: client.name,
+       count: client.count,
+       checked: client.key === clientKey,
+       select: () => { setInvoiceClient(client.key); invoicePager.setPage(0) },
+      }))} />
+    </div>
+   )}
    <div className="stats compact">
-    <Stat label="Collected revenue" value={money(paidValue)} icon={<Wallet />} />
-    <Stat label="Outstanding" value={money(outstanding)} icon={<Receipt />} />
-    <Stat label="Delayed (over 30 days)" value={overdueInvoices} icon={<Clock3 />} />
-    <Stat label="Billing statements" value={visibleInvoices.filter(s => invoiceStatus(s) !== 'Cancelled').length} icon={<FileDown />} />
+    <Stat label="Collected revenue" value={money(pageBilling.paidValue)} icon={<Wallet />} />
+    <Stat label="Outstanding" value={money(pageBilling.outstanding)} icon={<Receipt />} />
+    <Stat label="Delayed (over 30 days)" value={pageBilling.overdueCount} icon={<Clock3 />} />
+    <Stat label="Billing statements" value={visibleInvoices.filter(s => byClient(s) && invoiceStatus(s) !== 'Cancelled').length} icon={<FileDown />} />
    </div>
-   {(paidValue + outstanding) > 0 && (
+   {(pageBilling.paidValue + pageBilling.outstanding) > 0 && (
     <section className="panel receivables-panel">
-     <CollectionsSummary format={money} parts={[
-      { key: 'paid', label: 'Collected', value: paidValue },
-      { key: 'issued', label: 'Awaiting payment', note: 'within 30 days', value: Math.max(0, outstanding - overdueValue) },
-      { key: 'delayed', label: 'Delayed', note: 'over 30 days', value: overdueValue },
-     ]} />
+     <CollectionsSummary format={money} period={collectionYear === 'All' ? '' : ` in ${collectionYear}`}
+      title={collectionYear === 'All' ? 'Collections · all years' : `Collections ${collectionYear}`}
+      control={<DashboardDropdown alignEnd label={collectionYear === 'All' ? 'All years' : collectionYear} accessibleLabel={`Collections year, ${collectionYear === 'All' ? 'all years' : collectionYear}`}
+       options={[...collectionYears, 'All'].map(year => ({ label: year === 'All' ? 'All years' : year, checked: year === collectionYear, select: () => setCollectionYear(year) }))} />}
+      parts={[
+       { key: 'paid', label: 'Collected', value: yearBilling.paidValue },
+       { key: 'issued', label: 'Awaiting payment', note: 'within 30 days', value: Math.max(0, yearBilling.outstanding - yearBilling.overdueValue) },
+       { key: 'delayed', label: 'Delayed', note: 'over 30 days', value: yearBilling.overdueValue },
+      ]} />
     </section>
    )}
    <div className="toolbar invoice-toolbar">
@@ -1221,15 +1258,18 @@ export default function Dashboard({profile,onLogout}){
  </RateContext.Provider>
 }
 /* Billing Statements: how much of what was billed has been collected, with the rest split by age. */
-function CollectionsSummary({ parts, format }) {
+function CollectionsSummary({ parts, format, title = 'Collections', period = '', control }) {
  const total = parts.reduce((sum, part) => sum + Math.max(0, part.value), 0)
  const share = value => (total > 0 ? (Math.max(0, value) / total) * 100 : 0)
  const percent = value => `${(Math.round(share(value) * 10) / 10).toFixed(1)}%`
  const collected = parts.find(part => part.key === 'paid')?.value ?? 0
  return <div className="collections">
   <div className="collections-head">
-   <div><b>Collections</b><small>{format(collected)} collected of {format(total)} billed</small></div>
-   <div className="collections-rate"><strong>{percent(collected)}</strong><small>collection rate</small></div>
+   <div><b>{title}</b><small>{format(collected)} collected of {format(total)} billed{period}</small></div>
+   <div className="collections-side">
+    {control}
+    <div className="collections-rate"><strong>{percent(collected)}</strong><small>collection rate</small></div>
+   </div>
   </div>
   <div className="collections-bar" role="img" aria-label={parts.map(part => `${part.label} ${percent(part.value)}`).join(', ')}>
    {parts.map(part => part.value > 0 && <span key={part.key} data-part={part.key} style={{ width: `${share(part.value)}%` }} />)}

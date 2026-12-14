@@ -165,6 +165,19 @@ test('a rep can issue a statement for several ready milestones of their won deal
   await allowed(batch.commit())
 })
 
+test('a statement records VAT as inclusive or exclusive, with a VAT amount', async () => {
+  await seed('milestones/m1', milestone('won-deal', { status: 'Ready to Invoice' }))
+  const issue = (id, vat) => {
+    const batch = writeBatch(rep)
+    batch.set(doc(rep, `invoices/${id}`), statement('Issued', vat))
+    batch.update(doc(rep, 'milestones/m1'), { status: 'Invoiced', invoice_id: id, invoice_number: '2026-11-001' })
+    return batch.commit()
+  }
+  await denied(issue('v1', { vat_mode: 'zero-rated', vat_amount: 0 }))
+  await denied(issue('v2', { vat_mode: 'exclusive', vat_amount: '7200' }))
+  await allowed(issue('v3', { vat_mode: 'exclusive', vat_rate: 0.12, vat_net: 60000, vat_amount: 7200, amount: 67200 }))
+})
+
 test('a statement cannot be issued for an open deal, as Paid, or without linking its milestone', async () => {
   await seed('deals/open-deal', { title: 'Open', client_id: 'acme', stage: 'Qualified', value: 1000, assigned_to: ids.rep })
   await seed('milestones/m1', milestone('won-deal', { status: 'Ready to Invoice' }))

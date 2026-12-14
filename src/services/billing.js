@@ -9,7 +9,7 @@ import { invoiceAmount, isDateOnly, manilaToday } from '../lib/format.js'
 import { addressFieldsOf, addressText } from '../lib/address.js'
 import { primaryContactOf } from '../lib/contacts.js'
 import { currencyOf, toPhp } from '../lib/currency.js'
-import { daysBetween, isOpenStatement } from '../lib/statements.js'
+import { daysBetween, isOpenStatement, vatBreakdown, VAT_MODES } from '../lib/statements.js'
 import { shareOf } from '../lib/milestoneSchedule.js'
 
 /** Most milestones one billing statement may bill. */
@@ -43,10 +43,12 @@ async function readLinkedMilestones(transaction, statementId, statement) {
 
 /**
  * Issues a billing statement for one or more Ready milestones of the same deal.
- * @param {{ dealId: string, milestoneIds: string[], dueDate: string, user: { uid: string } }} input
+ * The milestone amounts are either VAT inclusive (they already contain 12% VAT) or VAT
+ * exclusive (12% VAT is added on top); the statement's amount is the total due with VAT.
+ * @param {{ dealId: string, milestoneIds: string[], dueDate: string, vatMode?: 'inclusive'|'exclusive', user: { uid: string } }} input
  * @returns {Promise<{ id: string, number: string }>}
  */
-export async function createStatement({ dealId, milestoneIds, dueDate, user }) {
+export async function createStatement({ dealId, milestoneIds, dueDate, vatMode = 'inclusive', user }) {
   if (!user?.uid) throw new Error('Sign in to create a billing statement.')
   const ids = [...new Set(milestoneIds ?? [])]
   if (!ids.length) throw new Error('Select at least one milestone to bill.')
@@ -55,6 +57,7 @@ export async function createStatement({ dealId, milestoneIds, dueDate, user }) {
   const issueDate = manilaToday()
   if (!isDateOnly(dueDate)) throw new Error('Enter a valid due date.')
   if (dueDate < issueDate) throw new Error('The due date cannot be before today.')
+  if (!VAT_MODES.includes(vatMode)) throw new Error('Choose whether the amounts are VAT inclusive or exclusive.')
 
   const [year, month] = issueDate.split('-')
   // The sequence continues across months within the Manila calendar year.
@@ -88,7 +91,8 @@ export async function createStatement({ dealId, milestoneIds, dueDate, user }) {
     const number = `${prefix}${String(sequence).padStart(3, '0')}`
     const statementRef = doc(collection(db, 'invoices'))
     const contact = primaryContactOf(client)
-    const amount = Math.round(milestones.reduce((sum, m) => sum + m.data.amount, 0) * 100) / 100
+    const vat = vatBreakdown(milestones.reduce((sum, m) => sum + m.data.amount, 0), vatMode)
+    const amount = vat.total
     const items = milestones.map(({ id, data }) => ({
       milestone_id: id,
       name: data.name ?? '',
@@ -118,6 +122,10 @@ export async function createStatement({ dealId, milestoneIds, dueDate, user }) {
       contact_email: contact?.email ?? '',
       assigned_to: deal.assigned_to,
       amount,
+      vat_mode: vat.mode,
+      vat_rate: vat.rate,
+      vat_net: vat.net,
+      vat_amount: vat.vat,
       currency: currencyOf(deal),
       issue_date: issueDate,
       due_date: dueDate,
