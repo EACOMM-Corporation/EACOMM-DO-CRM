@@ -255,7 +255,7 @@ const ID_CARD_KEY = 'eacomm-crm:show-id-card'
  * @param {() => void} props.onAddDeal
  * @param {(deal: object) => void} props.onOpenDeal
  */
-export default function DashboardOverview({ displayName, roleLabel, photo, stages, data, analytics, sourceStatus, formatMoney, formatDate, todayLabel, onNavigate, onAddDeal, onOpenDeal }) {
+export default function DashboardOverview({ displayName, roleLabel, photo, stages, data, analytics, periodControl, periodName, sourceStatus, formatMoney, formatDate, todayLabel, onNavigate, onAddDeal, onOpenDeal }) {
   const [selectedStage, setSelectedStage] = useState(null)
   const today = useWorkspaceDay()
   // The ID card is decoration, so it is off unless someone turns it on (remembered per browser).
@@ -269,7 +269,8 @@ export default function DashboardOverview({ displayName, roleLabel, photo, stage
   const attentionTitleId = useId()
   const ready = sourceStatus === 'ready'
 
-  const { clientCount, deals, invoices, milestones = [] } = data
+  // deals and analytics cover the chosen period; Needs attention and the chart use every record.
+  const { clientCount, deals, allDeals = deals, invoices, milestones = [] } = data
   const { pipeline, billing } = analytics
   const metrics = [
     { name: 'Active clients', icon: Users, raw: clientCount, format: whole, note: 'Companies on record', page: 'Clients & Contacts' },
@@ -287,7 +288,7 @@ export default function DashboardOverview({ displayName, roleLabel, photo, stage
     .map(deal => ({ deal, day: calendarDay(deal.expected_close) }))
     .sort((a, b) => (a.day ?? Number.MAX_SAFE_INTEGER) - (b.day ?? Number.MAX_SAFE_INTEGER))
 
-  const attention = attentionItems({ deals, invoices, milestones, today, formatMoney })
+  const attention = attentionItems({ deals: allDeals, invoices, milestones, today, formatMoney })
 
   return (
     <section className={styles.overview} aria-label="Dashboard overview">
@@ -394,7 +395,8 @@ export default function DashboardOverview({ displayName, roleLabel, photo, stage
 
           </div>
 
-          <div className={styles.metrics} role="group" aria-label="Workspace totals">
+          {periodControl && <div className={styles.periodBar}><span>Totals for</span>{periodControl}</div>}
+          <div className={styles.metrics} role="group" aria-label={`Workspace totals, ${periodName ?? 'all time'}`}>
             {metrics.map(metric => {
               const Icon = metric.icon
               return (
