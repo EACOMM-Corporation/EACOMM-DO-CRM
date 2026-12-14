@@ -1643,6 +1643,9 @@ html { font-size: 93.75%; }
 .app-shell .period-bar:has(> .period-switch:only-child) { justify-content: flex-end; }
 .app-shell .period-bar-start { justify-content: flex-start; gap: 10px; }
 .app-shell .period-label { color: var(--ink); font-size: var(--fs-base); font-weight: 600; }
+.app-shell .period-group { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.app-shell .compact-export .dashboard-dropdown-trigger { min-height: 32px; min-inline-size: 0; gap: 6px; padding: 0 10px; font-size: var(--fs-sm); }
+.app-shell .compact-export .dashboard-dropdown-trigger svg { width: 15px; height: 15px; }
 .app-shell .company-delayed { padding: 2px 8px; border-radius: 999px; background: #fdecec; color: #b42318; font-weight: 600; }
 .app-shell .collections-head > div:first-child { display: grid; gap: 2px; min-width: 0; }
 .app-shell .collections-head b { color: var(--ink); font-size: var(--fs-md); font-weight: 700; }
@@ -1804,7 +1807,6 @@ html { font-size: 93.75%; }
 .app-shell .topbar-who small { font-size: var(--fs-xs); }
 
 /* Reports: the export button sits in a toolbar at the right, as on Billing Statements. */
-.app-shell .report-toolbar { justify-content: flex-end; margin: 0 0 12px; }
 .app-shell .content > .stats { margin: 0 0 14px; }
 @media (max-width: 700px) {
   /* Toolbars wrap, with the search on its own full-width line. */
