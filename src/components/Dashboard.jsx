@@ -1108,7 +1108,11 @@ export default function Dashboard({profile,onLogout}){
  {page === 'Reports' && (
   <>
    <PageHeader title="Reports & Analytics" sub="Pipeline and revenue performance at a glance." />
-   <div className="period-bar period-bar-start"><span className="period-label">Period</span>{periodSwitch}</div>
+   {/* Period on the left; the deals export, compact, on the same row at the right. */}
+   <div className="period-bar">
+    <div className="period-group"><span className="period-label">Period</span>{periodSwitch}</div>
+    {sourceStates.deals === 'ready' && <div className="compact-export"><ExportMenu alignEnd label="Export deals" onExcel={exportDealsExcel} onCsv={exportDealsCsv} onPdf={exportDealsPdf} /></div>}
+   </div>
    {reportTotalsReady && (
     <div className="stats">
      <Stat label="Revenue collected" value={money(periodAnalytics.billing.paidValue)} icon={<Wallet />} />
@@ -1117,7 +1121,6 @@ export default function Dashboard({profile,onLogout}){
      <Stat label="Weighted forecast" value={money(periodAnalytics.pipeline.weightedValue)} icon={<BriefcaseBusiness />} />
     </div>
    )}
-   {sourceStates.deals === 'ready' && <div className="toolbar report-toolbar"><ExportMenu label="Export deals" onExcel={exportDealsExcel} onCsv={exportDealsCsv} onPdf={exportDealsPdf} /></div>}
    <div className="report-grid report-grid-even">
     <BillingChart invoices={phpStatements} formatMoney={money} period={period} />
     <div className="report-stack">
