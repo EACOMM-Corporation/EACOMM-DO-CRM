@@ -366,8 +366,6 @@ export default function Dashboard({profile,onLogout}){
  const [billingError, setBillingError] = useState('')
  const [paymentInvoice, setPaymentInvoice] = useState(null)
  const [invoiceFilter, setInvoiceFilter] = useState('All')
- // Billing Statements page: one client (or all).
- const [invoiceClient, setInvoiceClient] = useState('All')
  // Period of the dashboards' totals (Overview, Billing Statements, Reports), and of the Sales Pipeline.
  const [period, setPeriod] = useState('ytd')
  const [pipelinePeriod, setPipelinePeriod] = useState('ytd')
@@ -796,20 +794,10 @@ export default function Dashboard({profile,onLogout}){
  const companyKeys = companyGroups.map(group => group.key).join('|')
  useEffect(() => { if (milestoneFiltering) setOpenCompanies(new Set(companyKeys.split('|'))) }, [milestoneFiltering, companyKeys])
  const milestonePager = usePagination(companyGroups, 15)
- // Per client: the cards, the Collections panel, the table and the exports follow the chosen client.
  const statementClientKey = s => s.client_id || s.client_name || 'no-client'
- const statementClients = [...ownInvoices.reduce((map, s) => {
-  const key = statementClientKey(s)
-  const entry = map.get(key) ?? { key, name: s.client_name || 'No client', count: 0 }
-  if (!s.archived) entry.count += 1
-  return map.set(key, entry)
- }, new Map()).values()].sort((a, b) => a.name.localeCompare(b.name))
- const clientKey = statementClients.some(c => c.key === invoiceClient) ? invoiceClient : 'All'
- const clientName = statementClients.find(c => c.key === clientKey)?.name
- const byClient = s => clientKey === 'All' || statementClientKey(s) === clientKey
  // The cards and the Collections panel cover statements issued in the chosen period.
- const pageBilling = buildWorkspaceAnalytics({ deals: [], milestones: [], invoices: periodStatements.filter(byClient), today }).billing
- const tableInvoices = (showArchived.invoices ? archivedInvoices : visibleInvoices).filter(byClient)
+ const pageBilling = buildWorkspaceAnalytics({ deals: [], milestones: [], invoices: periodStatements, today }).billing
+ const tableInvoices = showArchived.invoices ? archivedInvoices : visibleInvoices
  const shownInvoices = invoiceFilter === 'All' ? tableInvoices : tableInvoices.filter(inv => invoiceStatus(inv) === invoiceFilter)
  const invoiceSort = useSort(shownInvoices, {
   number: inv => inv.invoice_number, project: inv => inv.deal_title ?? inv.project, issued: inv => inv.issue_date, due: inv => inv.due_date,
@@ -826,17 +814,17 @@ export default function Dashboard({profile,onLogout}){
    owed: open.reduce((sum, s) => sum + toPhp(invoiceAmount(s), currencyOf(s), rate), 0),
   }
  }).sort((a, b) => a.name.localeCompare(b.name))
- // Folded by default; open by default while a client or status filter narrows the list, or when
+ // Folded by default; open by default while the status filter narrows the list, or when
  // only one client is listed. A click flips a client from its default (reset when filters change).
  const [flippedInvoiceClients, setFlippedInvoiceClients] = useState(() => new Set())
- const invoiceGroupsOpen = invoiceFilter !== 'All' || clientKey !== 'All' || invoiceGroups.length === 1
+ const invoiceGroupsOpen = invoiceFilter !== 'All' || invoiceGroups.length === 1
  const invoiceClientOpen = key => invoiceGroupsOpen !== flippedInvoiceClients.has(key)
  const toggleInvoiceClient = key => setFlippedInvoiceClients(current => { const next = new Set(current); if (next.has(key)) next.delete(key); else next.add(key); return next })
  const invoicePager = usePagination(invoiceGroups, 15)
  const overviewSourceStatus = recordsStatus(overviewCollections, sourceStates)
  const reportTotalsReady = recordsStatus(reportTotalsCollections, sourceStates) === 'ready'
 
- const invoicesDefinition = () => invoicesReport(shownInvoices, { statusFor: invoiceStatus, filter: invoiceFilter, client: clientName, rate, archived: showArchived.invoices })
+ const invoicesDefinition = () => invoicesReport(shownInvoices, { statusFor: invoiceStatus, filter: invoiceFilter, rate, archived: showArchived.invoices })
  // The deals export follows the period chosen on Reports.
  const exportedDeals = () => visibleDeals.filter(deal => dealInPeriod(deal, periodFrom))
  const dealsDefinition = () => dealsReport(exportedDeals(), deal => accountLabel(deal.assignee_name), rate, periodName)
@@ -858,7 +846,7 @@ export default function Dashboard({profile,onLogout}){
  async function exportInvoicesPdf() {
   try {
    const { downloadInvoicesPdf } = await import('../lib/invoicePdf.js')
-   await downloadInvoicesPdf(shownInvoices, { filter: invoiceFilter, client: clientName, statusFor: invoiceStatus, rate, archived: showArchived.invoices })
+   await downloadInvoicesPdf(shownInvoices, { filter: invoiceFilter, statusFor: invoiceStatus, rate, archived: showArchived.invoices })
   } catch (error) {
    warn('Could not export the PDF: ' + error.message)
   }
@@ -1030,28 +1018,14 @@ export default function Dashboard({profile,onLogout}){
  {page === 'Billing Statements' && (
   <>
    <PageHeader title="Billing Statements" sub="Issued billing statements, collections, and what is still owed (totals in PHP)." action={() => openStatementForm()} actionLabel="Create billing statement" />
-   <div className="period-bar">
-    {statementClients.length > 0 && (
-     <div className="invoice-client-filter">
-      <span>Client</span>
-      <DashboardDropdown label={clientName ?? 'All clients'} accessibleLabel={`Show billing statements for ${clientName ?? 'all clients'}`}
-       options={[{ key: 'All', name: 'All clients', count: visibleInvoices.length }, ...statementClients].map(client => ({
-        label: client.name,
-        count: client.count,
-        checked: client.key === clientKey,
-        select: () => { setInvoiceClient(client.key); setFlippedInvoiceClients(new Set()); invoicePager.setPage(0) },
-       }))} />
-     </div>
-    )}
-    {periodSwitch}
-   </div>
+   <div className="period-bar period-bar-start"><span className="period-label">Period</span>{periodSwitch}</div>
    <div className="stats compact">
     <Stat label="Collected revenue" value={money(pageBilling.paidValue)} icon={<Wallet />} />
     <Stat label="Outstanding" value={money(pageBilling.outstanding)} icon={<Receipt />} />
     <Stat label="Delayed (over 30 days)" value={pageBilling.overdueCount} icon={<Clock3 />} />
-    <Stat label="Billing statements" value={visibleInvoices.filter(s => byClient(s) && statementInPeriod(s, periodFrom) && invoiceStatus(s) !== 'Cancelled').length} icon={<FileDown />} />
+    <Stat label="Billing statements" value={visibleInvoices.filter(s => statementInPeriod(s, periodFrom) && invoiceStatus(s) !== 'Cancelled').length} icon={<FileDown />} />
    </div>
-   {ownInvoices.some(byClient) && (
+   {ownInvoices.length > 0 && (
     <section className="panel receivables-panel">
      <CollectionsSummary format={money} title={`Collections · ${periodName}`}
       period={period === 'ytd' ? ` this year (${manilaToday().slice(0, 4)})` : period === 'month' ? ' this month' : ''}

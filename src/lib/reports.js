@@ -75,7 +75,7 @@ export function dealsReport(deals, ownerFor, rate, period) {
  * @param {{ statusFor: (statement: object) => string, filter?: string, rate: number, archived?: boolean }} options
  * @returns {{ filename: string, sheetName: string, title: string, subtitle: string, generated: string, totalLabel: string, columns: object[], rows: any[][] }}
  */
-export function invoicesReport(statements, { statusFor, filter = 'All', client, rate, archived = false }) {
+export function invoicesReport(statements, { statusFor, filter = 'All', rate, archived = false }) {
   const rows = statements.map(statement => {
     const amount = invoiceAmount(statement)
     const currency = currencyOf(statement)
@@ -99,7 +99,7 @@ export function invoicesReport(statements, { statusFor, filter = 'All', client, 
     filename: `eacomm-${archived ? 'archived-' : ''}billing-statements-${manilaToday()}`,
     sheetName: archived ? 'Archived statements' : 'Billing statements',
     title: archived ? 'Archived Billing Statements' : 'Billing Statements',
-    subtitle: `${archived ? 'Archived · ' : ''}${client ? `Client: ${client} · ` : ''}${filter === 'All' ? 'All statuses' : `Status: ${filter}`} · ${plural(rows.length, archived ? 'archived billing statement' : 'billing statement')}${rateLine(rate, statements)}`,
+    subtitle: `${archived ? 'Archived · ' : ''}${filter === 'All' ? 'All statuses' : `Status: ${filter}`} · ${plural(rows.length, archived ? 'archived billing statement' : 'billing statement')}${rateLine(rate, statements)}`,
     generated: generatedOn(),
     totalLabel: 'Total',
     columns: [
