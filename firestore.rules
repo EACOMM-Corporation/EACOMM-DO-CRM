@@ -36,6 +36,7 @@ service cloud.firestore {
         && s.milestone_ids is list && s.milestone_ids.size() >= 1 && s.milestone_ids.size() <= 10
         && s.amount is number && s.amount >= 0
         && validCurrency(s)
+        && (!('vat_mode' in s) || (s.vat_mode in ['inclusive', 'exclusive'] && s.vat_amount is number && s.vat_amount >= 0))
         && first.invoice_id == id
         && first.status == 'Invoiced'
         && first.deal_id == s.deal_id;

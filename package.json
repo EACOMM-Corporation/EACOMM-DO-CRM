@@ -11,7 +11,7 @@
     "dev:local": "vite --mode emulator",
     "emulators": "firebase emulators:start --project demo-crm --only auth,firestore",
     "seed:local": "node tests/seed-local.mjs",
-    "test:rules": "firebase emulators:exec --project demo-crm --only auth,firestore \"node --test --test-concurrency=1 tests/firestore.rules.test.mjs tests/lifecycle.test.mjs\"",
+    "test:rules": "firebase emulators:exec --project demo-crm --only auth,firestore \"node --test --test-concurrency=1 tests/period.test.mjs tests/firestore.rules.test.mjs tests/lifecycle.test.mjs\"",
     "test:reads": "firebase emulators:exec --project demo-crm --only auth,firestore \"node --test --test-concurrency=1 tests/read-budget.test.mjs\"",
     "test:e2e": "firebase emulators:exec --project demo-crm --only auth,firestore \"npx playwright test\""
   },

@@ -32,7 +32,8 @@ import * as clientService from '../services/clients.js'
 import * as dealService from '../services/deals.js'
 import { STAGES, stageMoveProblem } from '../services/deals.js'
 import { EDITABLE_STATUSES, changeMilestoneStatus, createSchedule } from '../services/milestones.js'
-import { subscribeToWorkspace } from '../services/workspace.js'
+import { CLOSED_DEAL_DAYS, subscribeToDeals, subscribeToWorkspace } from '../services/workspace.js'
+import { closedDealsSince, dealInPeriod, periodLabel, periodStart, PERIODS, PIPELINE_PERIODS, statementInPeriod } from '../lib/period.js'
 import { dealsReport, invoicesReport, reportCsv } from '../lib/reports.js'
 import { buildReport } from '../lib/xlsx.js'
 import { LOGO_FILE } from '../lib/company.js'
@@ -365,6 +366,13 @@ export default function Dashboard({profile,onLogout}){
  const [billingError, setBillingError] = useState('')
  const [paymentInvoice, setPaymentInvoice] = useState(null)
  const [invoiceFilter, setInvoiceFilter] = useState('All')
+ // Billing Statements page: one client (or all).
+ const [invoiceClient, setInvoiceClient] = useState('All')
+ // Period of the dashboards' totals (Overview, Billing Statements, Reports), and of the Sales Pipeline.
+ const [period, setPeriod] = useState('ytd')
+ const [pipelinePeriod, setPipelinePeriod] = useState('ytd')
+ // Closed deals are loaded far enough back for both periods (at least the last 60 days).
+ const dealWindow = period === 'all' || pipelinePeriod === 'all' ? 'all' : 'ytd'
  const [milestoneTab, setMilestoneTab] = useState('All')
  const [milestoneQuery, setMilestoneQuery] = useState('')
  const [dealClientPreset, setDealClientPreset] = useState('')
@@ -385,10 +393,19 @@ export default function Dashboard({profile,onLogout}){
   return subscribeToWorkspace({
    isAdmin: admin,
    uid: profile.uid,
+   includeDeals: false,
    onRecords: (name, records) => { setters[name](records); recordSourceState(name, 'ready') },
    onError: (name, error) => { recordSourceState(name, 'error'); setNoticeTone('error'); setNotice(name + ': ' + error.message) },
   })
  }, [admin, profile.uid])
+ // Deals on their own listeners, so changing the period re-reads deals only.
+ useEffect(() => subscribeToDeals({
+  isAdmin: admin,
+  uid: profile.uid,
+  closedSince: closedDealsSince([dealWindow], CLOSED_DEAL_DAYS),
+  onRecords: (_, records) => { setDeals(records); setSourceStates(previous => previous.deals === 'ready' ? previous : { ...previous, deals: 'ready' }) },
+  onError: (_, error) => { setSourceStates(previous => ({ ...previous, deals: 'error' })); setNoticeTone('error'); setNotice('deals: ' + error.message) },
+ }), [admin, profile.uid, dealWindow])
  // --- Derived data: what this user sees, PHP views for totals, attention items, analytics ---
  // Archived records stay in the database but are left out of the app, unless an
  // administrator presses Archived on that page. A deal's milestones go with it.
@@ -412,10 +429,20 @@ export default function Dashboard({profile,onLogout}){
  const notifications = attentionItems({ deals: phpDeals, invoices: phpStatements, milestones: phpMilestones, today, formatMoney: money })
  // The calendar in the top bar: close dates, payment target dates and statement due dates.
  const scheduled = calendarEvents({ deals: phpDeals, milestones: phpMilestones, invoices: phpStatements.filter(s => !s.archived), today, formatMoney: money })
- const analytics = buildWorkspaceAnalytics({ deals: phpDeals, invoices: phpStatements, milestones: phpMilestones, today })
  const usdInUse = visibleDeals.some(d => currencyOf(d) === 'USD')
  const rateNote = `USD amounts are shown in PHP at ₱${rate.toFixed(2)} per US$1${rateInfo.asOf ? ` (rate of ${date(rateInfo.asOf)})` : ''}${rateInfo.source === 'fallback' ? ' — an estimate, the live rate could not be loaded' : ''}.`
- const { outstanding, overdueCount: overdueInvoices, overdueValue, paidValue } = analytics.billing
+ // Totals for the chosen period: deals created or closed in it, statements issued in it.
+ // Needs attention, the bell and the calendar always use every record.
+ const periodFrom = periodStart(period)
+ const periodName = periodLabel(period)
+ const periodDeals = phpDeals.filter(deal => dealInPeriod(deal, periodFrom))
+ const periodStatements = phpStatements.filter(statement => statementInPeriod(statement, periodFrom))
+ const periodAnalytics = buildWorkspaceAnalytics({ deals: periodDeals, invoices: periodStatements, milestones: phpMilestones, today })
+ const periodSwitch = <PeriodSwitch value={period} options={PERIODS} onChange={setPeriod} label="Period for totals" />
+ // Sales Pipeline: deals created or closed this year, or all of them.
+ const pipelineFrom = periodStart(pipelinePeriod)
+ const pipelineDeals = visibleDeals.filter(deal => dealInPeriod(deal, pipelineFrom))
+ const pipelineAnalytics = buildWorkspaceAnalytics({ deals: phpDeals.filter(deal => dealInPeriod(deal, pipelineFrom)), invoices: [], milestones: [], today })
  const activeClients = visibleClients.filter(c => !c.archived)
  const clientFigures = [
   { label: 'Active clients', icon: Users, value: activeClients.length },
@@ -424,10 +451,10 @@ export default function Dashboard({profile,onLogout}){
   { label: 'Total billed', icon: Wallet, value: money(activeClients.reduce((sum, c) => sum + (Number(c.total_billed_php) || 0), 0)) },
  ]
  const pipelineFigures = [
-  { label: 'Open pipeline', icon: Wallet, value: money(analytics.pipeline.openValue) },
-  { label: 'Open deals', icon: BriefcaseBusiness, value: analytics.pipeline.openCount },
-  { label: 'Weighted forecast', icon: ChartNoAxesCombined, value: money(analytics.pipeline.weightedValue) },
-  { label: 'Win rate', icon: CheckCircle2, value: analytics.pipeline.winRate === null ? '—' : formatWinRate(analytics.pipeline.winRate), tone: 'good' },
+  { label: 'Open pipeline', icon: Wallet, value: money(pipelineAnalytics.pipeline.openValue) },
+  { label: 'Open deals', icon: BriefcaseBusiness, value: pipelineAnalytics.pipeline.openCount },
+  { label: 'Weighted forecast', icon: ChartNoAxesCombined, value: money(pipelineAnalytics.pipeline.weightedValue) },
+  { label: 'Win rate', icon: CheckCircle2, value: pipelineAnalytics.pipeline.winRate === null ? '—' : formatWinRate(pipelineAnalytics.pipeline.winRate), tone: 'good' },
  ]
  const filtered=useMemo(()=>visibleClients.filter(c=>`${c.company_name} ${c.industry} ${c.address} ${contactSearchText(c)}`.toLowerCase().includes(search.toLowerCase())),[visibleClients,search])
  // --- Messages (toasts with an optional Undo) and the confirmation dialog ---
@@ -594,9 +621,9 @@ export default function Dashboard({profile,onLogout}){
   })
  }
 
- async function createStatement({ dealId, milestoneIds, dueDate }) {
+ async function createStatement({ dealId, milestoneIds, dueDate, vatMode }) {
   await runBillingAction(async () => {
-   const result = await billing.createStatement({ dealId, milestoneIds, dueDate, user: profile })
+   const result = await billing.createStatement({ dealId, milestoneIds, dueDate, vatMode, user: profile })
    // closeBillingModal waits for the action to finish, so close directly here.
    setModal('')
    setStatementPreset({ dealId: '', milestoneId: '' })
@@ -694,9 +721,15 @@ export default function Dashboard({profile,onLogout}){
  }
  // --- Page data: report figures, filters, sorting and paging for each table ---
  // Reports: top clients by billed total, and each rep's pipeline (administrators).
- const topClients = visibleClients.filter(c => !c.archived && Number(c.total_billed_php) > 0)
-  .sort((a, b) => Number(b.total_billed_php) - Number(a.total_billed_php)).slice(0, 5)
- const teamStats = Object.values(phpDeals.reduce((groups, deal) => {
+ // Top clients by what they paid on statements issued in the period (amounts in PHP).
+ const topClients = Object.values(periodStatements.filter(s => s.status === 'Paid').reduce((groups, s) => {
+  const key = s.client_id || s.client_name || 'no-client'
+  const client = visibleClients.find(c => c.id === s.client_id)
+  const row = groups[key] ??= { id: key, company_name: client?.company_name || s.client_name || 'No client', industry: client?.industry, total_billed_php: 0 }
+  row.total_billed_php += invoiceAmount(s)
+  return groups
+ }, {})).sort((a, b) => b.total_billed_php - a.total_billed_php).slice(0, 5)
+ const teamStats = Object.values(periodDeals.reduce((groups, deal) => {
   const key = deal.assigned_to || 'unassigned'
   const row = groups[key] ??= { key, name: accountLabel(deal.assignee_name) || 'Unassigned', open: 0, openValue: 0, won: 0, wonValue: 0, lost: 0 }
   const value = Number(deal.value) || 0
@@ -763,17 +796,47 @@ export default function Dashboard({profile,onLogout}){
  const companyKeys = companyGroups.map(group => group.key).join('|')
  useEffect(() => { if (milestoneFiltering) setOpenCompanies(new Set(companyKeys.split('|'))) }, [milestoneFiltering, companyKeys])
  const milestonePager = usePagination(companyGroups, 15)
- const tableInvoices = showArchived.invoices ? archivedInvoices : visibleInvoices
+ // Per client: the cards, the Collections panel, the table and the exports follow the chosen client.
+ const statementClientKey = s => s.client_id || s.client_name || 'no-client'
+ const statementClients = [...ownInvoices.reduce((map, s) => {
+  const key = statementClientKey(s)
+  const entry = map.get(key) ?? { key, name: s.client_name || 'No client', count: 0 }
+  if (!s.archived) entry.count += 1
+  return map.set(key, entry)
+ }, new Map()).values()].sort((a, b) => a.name.localeCompare(b.name))
+ const clientKey = statementClients.some(c => c.key === invoiceClient) ? invoiceClient : 'All'
+ const clientName = statementClients.find(c => c.key === clientKey)?.name
+ const byClient = s => clientKey === 'All' || statementClientKey(s) === clientKey
+ // The cards and the Collections panel cover statements issued in the chosen period.
+ const pageBilling = buildWorkspaceAnalytics({ deals: [], milestones: [], invoices: periodStatements.filter(byClient), today }).billing
+ const tableInvoices = (showArchived.invoices ? archivedInvoices : visibleInvoices).filter(byClient)
  const shownInvoices = invoiceFilter === 'All' ? tableInvoices : tableInvoices.filter(inv => invoiceStatus(inv) === invoiceFilter)
  const invoiceSort = useSort(shownInvoices, {
-  number: inv => inv.invoice_number, client: inv => inv.client_name, issued: inv => inv.issue_date, due: inv => inv.due_date,
+  number: inv => inv.invoice_number, project: inv => inv.deal_title ?? inv.project, issued: inv => inv.issue_date, due: inv => inv.due_date,
   amount: inv => toPhp(invoiceAmount(inv), currencyOf(inv), rate), status: inv => invoiceStatus(inv),
  }, { onChange: () => invoicePager.setPage(0) })
- const invoicePager = usePagination(invoiceSort.items, 15)
+ // The table groups statements by client (A–Z), like the Milestones page; each client folds.
+ const invoiceGroups = [...new Set(invoiceSort.items.map(statementClientKey))].map(key => {
+  const rows = invoiceSort.items.filter(s => statementClientKey(s) === key)
+  const open = rows.filter(isOpenStatement)
+  return {
+   key, name: rows[0].client_name || 'No client', rows,
+   openCount: open.length,
+   delayed: rows.filter(s => invoiceStatus(s) === 'Delayed').length,
+   owed: open.reduce((sum, s) => sum + toPhp(invoiceAmount(s), currencyOf(s), rate), 0),
+  }
+ }).sort((a, b) => a.name.localeCompare(b.name))
+ // Folded by default; open by default while a client or status filter narrows the list, or when
+ // only one client is listed. A click flips a client from its default (reset when filters change).
+ const [flippedInvoiceClients, setFlippedInvoiceClients] = useState(() => new Set())
+ const invoiceGroupsOpen = invoiceFilter !== 'All' || clientKey !== 'All' || invoiceGroups.length === 1
+ const invoiceClientOpen = key => invoiceGroupsOpen !== flippedInvoiceClients.has(key)
+ const toggleInvoiceClient = key => setFlippedInvoiceClients(current => { const next = new Set(current); if (next.has(key)) next.delete(key); else next.add(key); return next })
+ const invoicePager = usePagination(invoiceGroups, 15)
  const overviewSourceStatus = recordsStatus(overviewCollections, sourceStates)
  const reportTotalsReady = recordsStatus(reportTotalsCollections, sourceStates) === 'ready'
 
- const invoicesDefinition = () => invoicesReport(shownInvoices, { statusFor: invoiceStatus, filter: invoiceFilter, rate, archived: showArchived.invoices })
+ const invoicesDefinition = () => invoicesReport(shownInvoices, { statusFor: invoiceStatus, filter: invoiceFilter, client: clientName, rate, archived: showArchived.invoices })
  const dealsDefinition = () => dealsReport(visibleDeals, deal => accountLabel(deal.assignee_name), rate)
 
  // --- Exports: Excel (lib/xlsx.js), CSV (lib/reports.js) and PDF (lib/invoicePdf.js, loaded on demand) ---
@@ -793,7 +856,7 @@ export default function Dashboard({profile,onLogout}){
  async function exportInvoicesPdf() {
   try {
    const { downloadInvoicesPdf } = await import('../lib/invoicePdf.js')
-   await downloadInvoicesPdf(shownInvoices, { filter: invoiceFilter, statusFor: invoiceStatus, rate, archived: showArchived.invoices })
+   await downloadInvoicesPdf(shownInvoices, { filter: invoiceFilter, client: clientName, statusFor: invoiceStatus, rate, archived: showArchived.invoices })
   } catch (error) {
    warn('Could not export the PDF: ' + error.message)
   }
@@ -929,10 +992,13 @@ export default function Dashboard({profile,onLogout}){
    data={{
     clientCount: visibleClients.filter(client => !client.archived).length,
     invoices: phpStatements,
-    deals: phpDeals,
+    deals: periodDeals,
+    allDeals: phpDeals,
     milestones: phpMilestones,
    }}
-   analytics={analytics}
+   analytics={periodAnalytics}
+   periodControl={periodSwitch}
+   periodName={periodName}
    sourceStatus={overviewSourceStatus}
    sourceStates={sourceStates}
    formatMoney={money}
@@ -948,7 +1014,7 @@ export default function Dashboard({profile,onLogout}){
  ?<EmptyState icon={Search} title="No clients match" text={search?`Nothing matches “${search}”${industryFilter!=='All'?` in ${industryFilter}`:''}. Try a company name, contact, or email.`:`No active clients in ${industryFilter}.`}/>
  :<EmptyState icon={Users} title="No clients yet" text="Add your first client to start tracking contacts, deals, and billing." actionLabel="Add client" onAction={()=>{setEditing(null);setModal('client')}}/>)}</div></>}
  {/* ---------- Sales Pipeline page: board or sheet view; dropping a deal on a stage moves it ---------- */}
- {page==='Sales Pipeline'&&<><PageHeader title="Sales Pipeline" sub="Drag deals between stages; changes sync live for everyone." figures={pipelineFigures} action={openNewDeal} actionLabel="Add deal"/><div className="pipeline-controls"><div className="pipeline-view-switch" role="group" aria-label="Pipeline layout"><button type="button" aria-pressed={!showArchived.deals&&pipelineView==='board'} onClick={()=>{choosePipelineView('board');setShowArchived(c=>({...c,deals:false}))}}><LayoutGrid size={15} aria-hidden="true"/> Board</button><button type="button" aria-pressed={!showArchived.deals&&pipelineView==='sheet'} onClick={()=>{choosePipelineView('sheet');setShowArchived(c=>({...c,deals:false}))}}><Rows3 size={15} aria-hidden="true"/> Sheet</button></div>{archivedToggle('deals',archivedDeals.length)}</div>{!showArchived.deals&&pipelineView==='board'&&<div className="stage-tabs" role="tablist" aria-label="Pipeline stage">{stages.map(s=><button key={s} type="button" role="tab" aria-selected={boardStage===s} onClick={()=>setBoardStage(s)}>{s}<span>{visibleDeals.filter(d=>d.stage===s).length}</span></button>)}</div>}{!showArchived.deals&&<><DndContext sensors={dragSensors} collisionDetection={closestCenter} onDragStart={({active})=>setDraggingDealId(active.id)} onDragCancel={()=>setDraggingDealId(null)} onDragEnd={({active,over})=>{setDraggingDealId(null);if(over&&stages.includes(String(over.id))){const d=visibleDeals.find(x=>x.id===active.id);if(d&&d.stage!==over.id)moveDeal(d.id,String(over.id))}}}>{pipelineView==='board'?<div className="kanban">{stages.map(s=><StageColumn key={s} stage={s} today={today} active={boardStage===s} deals={visibleDeals.filter(d=>d.stage===s)} onOpen={openDeal} onMove={moveDeal}/>)}</div>:<PipelineSheet deals={visibleDeals} today={today} onEdit={d=>{setEditing(d);setModal('deal')}} onOpen={openDeal} onMove={moveDeal}/>}{pipelineView==='sheet'&&<DragOverlay dropAnimation={null}>{draggingDealId&&(()=>{const d=visibleDeals.find(x=>x.id===draggingDealId);return d&&<div className="sheet-drag-chip"><GripVertical size={14} aria-hidden="true"/><b>{d.title}</b><Money value={d.value} record={d}/></div>})()}</DragOverlay>}</DndContext><p className="hint">{pipelineView==='sheet'?'Click a deal to see its billing, notes, and next step. Drag a deal by its handle onto another stage to move it. Stage totals are in PHP.':'Click a deal to see its billing, notes, and next step. Drag a card to another column to change its stage. Column totals are in PHP.'}</p></>}{showArchived.deals&&<section className="panel"><header><div><b>Archived deals</b><small>Hidden from the pipeline, milestones, and reports. Restore one to bring it back.</small></div></header>{archivedDeals.length===0?<EmptyState icon={Archive} title="No archived deals" text="Deals you archive show here."/>:<div className="table-scroll archived-deals"><table><thead><tr><th>Deal</th><th>Client</th><th>Stage</th><th>Value</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{archivedDeals.map(d=><tr key={d.id} data-inactive><td data-label="Deal"><b>{d.title}</b></td><td data-label="Client">{d.client_name}</td><td data-label="Stage">{d.stage}</td><td data-label="Value"><Money value={d.value} record={d}/></td><td data-label="Actions" className="row-actions"><button type="button" className="small-action" onClick={()=>restoreRecord('deals',d,d.title||'Deal')}><ArchiveRestore size={14} aria-hidden="true"/> Restore</button></td></tr>)}</tbody></table></div>}</section>}{usdInUse&&<p className="hint">{rateNote}</p>}</>}
+ {page==='Sales Pipeline'&&<><PageHeader title="Sales Pipeline" sub="Drag deals between stages; changes sync live for everyone." figures={pipelineFigures} action={openNewDeal} actionLabel="Add deal"/><div className="pipeline-controls"><div className="pipeline-view-switch" role="group" aria-label="Pipeline layout"><button type="button" aria-pressed={!showArchived.deals&&pipelineView==='board'} onClick={()=>{choosePipelineView('board');setShowArchived(c=>({...c,deals:false}))}}><LayoutGrid size={15} aria-hidden="true"/> Board</button><button type="button" aria-pressed={!showArchived.deals&&pipelineView==='sheet'} onClick={()=>{choosePipelineView('sheet');setShowArchived(c=>({...c,deals:false}))}}><Rows3 size={15} aria-hidden="true"/> Sheet</button></div>{!showArchived.deals&&<PeriodSwitch value={pipelinePeriod} options={PIPELINE_PERIODS} onChange={setPipelinePeriod} label="Deals shown"/>}{archivedToggle('deals',archivedDeals.length)}</div>{!showArchived.deals&&pipelineView==='board'&&<div className="stage-tabs" role="tablist" aria-label="Pipeline stage">{stages.map(s=><button key={s} type="button" role="tab" aria-selected={boardStage===s} onClick={()=>setBoardStage(s)}>{s}<span>{pipelineDeals.filter(d=>d.stage===s).length}</span></button>)}</div>}{!showArchived.deals&&<><DndContext sensors={dragSensors} collisionDetection={closestCenter} onDragStart={({active})=>setDraggingDealId(active.id)} onDragCancel={()=>setDraggingDealId(null)} onDragEnd={({active,over})=>{setDraggingDealId(null);if(over&&stages.includes(String(over.id))){const d=visibleDeals.find(x=>x.id===active.id);if(d&&d.stage!==over.id)moveDeal(d.id,String(over.id))}}}>{pipelineView==='board'?<div className="kanban">{stages.map(s=><StageColumn key={s} stage={s} today={today} active={boardStage===s} deals={pipelineDeals.filter(d=>d.stage===s)} onOpen={openDeal} onMove={moveDeal}/>)}</div>:<PipelineSheet deals={pipelineDeals} today={today} onEdit={d=>{setEditing(d);setModal('deal')}} onOpen={openDeal} onMove={moveDeal}/>}{pipelineView==='sheet'&&<DragOverlay dropAnimation={null}>{draggingDealId&&(()=>{const d=visibleDeals.find(x=>x.id===draggingDealId);return d&&<div className="sheet-drag-chip"><GripVertical size={14} aria-hidden="true"/><b>{d.title}</b><Money value={d.value} record={d}/></div>})()}</DragOverlay>}</DndContext><p className="hint">{pipelinePeriod==='ytd'?'Year-to-Date shows deals created or closed this year. ':''}{pipelineView==='sheet'?'Click a deal to see its billing, notes, and next step. Drag a deal by its handle onto another stage to move it. Stage totals are in PHP.':'Click a deal to see its billing, notes, and next step. Drag a card to another column to change its stage. Column totals are in PHP.'}</p></>}{showArchived.deals&&<section className="panel"><header><div><b>Archived deals</b><small>Hidden from the pipeline, milestones, and reports. Restore one to bring it back.</small></div></header>{archivedDeals.length===0?<EmptyState icon={Archive} title="No archived deals" text="Deals you archive show here."/>:<div className="table-scroll archived-deals"><table><thead><tr><th>Deal</th><th>Client</th><th>Stage</th><th>Value</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{archivedDeals.map(d=><tr key={d.id} data-inactive><td data-label="Deal"><b>{d.title}</b></td><td data-label="Client">{d.client_name}</td><td data-label="Stage">{d.stage}</td><td data-label="Value"><Money value={d.value} record={d}/></td><td data-label="Actions" className="row-actions"><button type="button" className="small-action" onClick={()=>restoreRecord('deals',d,d.title||'Deal')}><ArchiveRestore size={14} aria-hidden="true"/> Restore</button></td></tr>)}</tbody></table></div>}</section>}{usdInUse&&<p className="hint">{rateNote}</p>}</>}
  {/* ---------- Milestones page: companies, then projects (deals), then their milestone payments ---------- */}
  {page==='Milestones'&&<><PageHeader title="Milestones" sub="Milestone payments for closed-won deals, from pending to paid. Target dates are tentative; each billing statement sets its own due date." action={()=>openBillingModal('milestone')} actionLabel="Create milestone payments"/><div className="stats compact"><Stat label="Scheduled" value={visibleMilestones.length} icon={<Clock3/>}/><Stat label="Ready to bill" value={visibleMilestones.filter(m=>m.status==='Ready to Invoice').length} icon={<Receipt/>}/><Stat label="Billed" value={visibleMilestones.filter(m=>m.status==='Invoiced').length} icon={<FileDown/>}/><Stat label="Paid" value={visibleMilestones.filter(m=>m.status==='Paid').length} icon={<CheckCircle2/>}/></div><div className="toolbar"><div className="search"><Search size={16}/><input aria-label="Search milestones" placeholder="Search milestones, clients, deals…" value={milestoneQuery} onChange={e=>{setMilestoneQuery(e.target.value);milestonePager.setPage(0)}}/></div>{archivedToggle('milestones',archivedMilestones.length,()=>milestonePager.setPage(0))}<div className="invoice-status-filter"><span>Status</span><DashboardDropdown label={milestoneTabs.find(([status])=>status===milestoneTab)[1]} accessibleLabel={`Filter milestones by status, ${milestoneTabs.find(([status])=>status===milestoneTab)[1].toLowerCase()}`} alignEnd options={milestoneTabs.map(([status,label])=>({label,count:milestoneTabCount(status),checked:status===milestoneTab,select:()=>{setMilestoneTab(status);milestonePager.setPage(0)}}))}/></div></div>{archivedNote('milestones','milestones',()=>milestonePager.setPage(0))}<div className="table-wrap"><table className="milestone-table"><thead><tr><SortTh sort={milestoneSort} column="name">Milestone</SortTh><SortTh sort={milestoneSort} column="share" className="num">Share</SortTh><SortTh sort={milestoneSort} column="amount" className="num">Amount</SortTh><SortTh sort={milestoneSort} column="due">Target date</SortTh><SortTh sort={milestoneSort} column="status">Status</SortTh>{admin&&<th><span className="sr-only">Actions</span></th>}</tr></thead><tbody>{milestonePager.items.map(group=>{const open=openCompanies.has(group.key);return <Fragment key={group.key}><tr className="company-row" data-open={open||undefined}><th colSpan={admin?6:5} scope="rowgroup"><button type="button" className="company-toggle" aria-expanded={open} onClick={()=>toggleCompany(group.key)}><ChevronDown size={16} aria-hidden="true"/><InitialsBadge name={group.name} size={26}/><b>{group.name}</b></button><span className="company-meta">{group.ready>0&&<span className="company-ready">{group.ready} ready to bill</span>}<span>{group.deals.length} {group.deals.length===1?'deal':'deals'}</span><span>{group.count} {group.count===1?'milestone':'milestones'}</span><span>{group.paid} paid</span></span></th></tr>{open&&group.deals.map(deal=>{const m=deal.milestones[0];const info=deal.info;return <Fragment key={deal.key}><tr className="project-row"><th colSpan={admin?6:5} scope="colgroup"><span className="project-name"><BriefcaseBusiness size={14} aria-hidden="true"/><b>{m.deal_title||'Untitled project'}</b></span><span className="project-progress" title={`${pct(info.paid)} paid · ${pct(info.billed)} billed · ${pct(info.open)} scheduled · ${pct(info.unscheduled)} not scheduled yet`}><span className="mini-bar" role="img" aria-label={`${pct(info.paid)} of the deal paid, ${pct(info.billed)} billed, ${pct(info.open)} scheduled, ${pct(info.unscheduled)} not scheduled yet`}>{[['paid',info.paid],['billed',info.billed],['open',info.open]].map(([part,value])=>value>0&&<i key={part} data-part={part} style={{width:`${value}%`}}/>)}</span><b>{pct(info.paid)} paid</b>{info.billed>0&&<small>{pct(info.billed)} billed</small>}</span></th></tr>{deal.milestones.map(m=><Fragment key={m.id}><tr className="milestone-row"><td data-label="Milestone" data-inactive={m.archived||undefined}><b>{m.name}</b>{m.description&&<small>{m.description}</small>}{m.line_items?.length>0&&<small className="milestone-items" title={m.line_items.map(item=>item.name).join(', ')}>{m.line_items.length} {m.line_items.length===1?'item':'items'}: {m.line_items.map(item=>item.name).join(', ')}</small>}</td><td data-label="Share" className="num">{shareOf(m,dealValueOf(m.deal_id))}%</td><td data-label="Amount" className="num"><Money value={m.amount} record={m}/></td><td data-label="Target date">{date(m.due_date)}<small>Tentative</small></td><td data-label="Status">{/* Editable rows change status in place; the rest just show it. */}{m.archived?<StatusPill value="Archived"/>:editableMilestoneStatuses.includes(m.status)&&!m.invoice_id
    ? <select className="status-select" data-tone={m.status==='Ready to Invoice'?'positive':'neutral'} aria-label={`Status for ${m.name}`} value={m.status} disabled={billingBusy} onChange={event=>changeMilestone(m,event.target.value)}>
@@ -961,19 +1027,36 @@ export default function Dashboard({profile,onLogout}){
  {page === 'Billing Statements' && (
   <>
    <PageHeader title="Billing Statements" sub="Issued billing statements, collections, and what is still owed (totals in PHP)." action={() => openStatementForm()} actionLabel="Create billing statement" />
-   <div className="stats compact">
-    <Stat label="Collected revenue" value={money(paidValue)} icon={<Wallet />} />
-    <Stat label="Outstanding" value={money(outstanding)} icon={<Receipt />} />
-    <Stat label="Delayed (over 30 days)" value={overdueInvoices} icon={<Clock3 />} />
-    <Stat label="Billing statements" value={visibleInvoices.filter(s => invoiceStatus(s) !== 'Cancelled').length} icon={<FileDown />} />
+   <div className="period-bar">
+    {statementClients.length > 0 && (
+     <div className="invoice-client-filter">
+      <span>Client</span>
+      <DashboardDropdown label={clientName ?? 'All clients'} accessibleLabel={`Show billing statements for ${clientName ?? 'all clients'}`}
+       options={[{ key: 'All', name: 'All clients', count: visibleInvoices.length }, ...statementClients].map(client => ({
+        label: client.name,
+        count: client.count,
+        checked: client.key === clientKey,
+        select: () => { setInvoiceClient(client.key); setFlippedInvoiceClients(new Set()); invoicePager.setPage(0) },
+       }))} />
+     </div>
+    )}
+    {periodSwitch}
    </div>
-   {(paidValue + outstanding) > 0 && (
+   <div className="stats compact">
+    <Stat label="Collected revenue" value={money(pageBilling.paidValue)} icon={<Wallet />} />
+    <Stat label="Outstanding" value={money(pageBilling.outstanding)} icon={<Receipt />} />
+    <Stat label="Delayed (over 30 days)" value={pageBilling.overdueCount} icon={<Clock3 />} />
+    <Stat label="Billing statements" value={visibleInvoices.filter(s => byClient(s) && statementInPeriod(s, periodFrom) && invoiceStatus(s) !== 'Cancelled').length} icon={<FileDown />} />
+   </div>
+   {ownInvoices.some(byClient) && (
     <section className="panel receivables-panel">
-     <CollectionsSummary format={money} parts={[
-      { key: 'paid', label: 'Collected', value: paidValue },
-      { key: 'issued', label: 'Awaiting payment', note: 'within 30 days', value: Math.max(0, outstanding - overdueValue) },
-      { key: 'delayed', label: 'Delayed', note: 'over 30 days', value: overdueValue },
-     ]} />
+     <CollectionsSummary format={money} title={`Collections · ${periodName}`}
+      period={period === 'ytd' ? ` this year (${manilaToday().slice(0, 4)})` : period === 'month' ? ' this month' : ''}
+      parts={[
+       { key: 'paid', label: 'Collected', value: pageBilling.paidValue },
+       { key: 'issued', label: 'Awaiting payment', note: 'within 30 days', value: Math.max(0, pageBilling.outstanding - pageBilling.overdueValue) },
+       { key: 'delayed', label: 'Delayed', note: 'over 30 days', value: pageBilling.overdueValue },
+      ]} />
     </section>
    )}
    <div className="toolbar invoice-toolbar">
@@ -983,7 +1066,7 @@ export default function Dashboard({profile,onLogout}){
       options={statementFilters.map(status => ({
        label: status,
        checked: status === invoiceFilter,
-       select: () => setInvoiceFilter(status),
+       select: () => { setInvoiceFilter(status); setFlippedInvoiceClients(new Set()); invoicePager.setPage(0) },
       }))} />
     </div>
     {archivedToggle('invoices',archivedInvoices.length,()=>invoicePager.setPage(0))}
@@ -991,16 +1074,29 @@ export default function Dashboard({profile,onLogout}){
    </div>
    {archivedNote('invoices','billing statements',()=>invoicePager.setPage(0))}
    <div className="table-wrap">
-    <table>
-     <thead><tr><SortTh sort={invoiceSort} column="number">Statement no.</SortTh><SortTh sort={invoiceSort} column="client">Client / Project</SortTh><SortTh sort={invoiceSort} column="issued">Date issued</SortTh><SortTh sort={invoiceSort} column="due">Due date</SortTh><SortTh sort={invoiceSort} column="amount">Amount</SortTh><SortTh sort={invoiceSort} column="status">Status</SortTh><th>Actions</th></tr></thead>
+    <table className="statement-table">
+     <thead><tr><SortTh sort={invoiceSort} column="number">Statement no.</SortTh><SortTh sort={invoiceSort} column="project">Project</SortTh><SortTh sort={invoiceSort} column="issued">Date issued</SortTh><SortTh sort={invoiceSort} column="due">Due date</SortTh><SortTh sort={invoiceSort} column="amount">Amount</SortTh><SortTh sort={invoiceSort} column="status">Status</SortTh><th>Actions</th></tr></thead>
      <tbody>
-      {invoicePager.items.map(invoice => {
+      {invoicePager.items.map(group => {
+       const groupOpen = invoiceClientOpen(group.key)
+       return <Fragment key={group.key}>
+        <tr className="company-row" data-open={groupOpen || undefined}>
+         <th colSpan={7} scope="rowgroup">
+          <button type="button" className="company-toggle" aria-expanded={groupOpen} onClick={() => toggleInvoiceClient(group.key)}><ChevronDown size={16} aria-hidden="true" /><InitialsBadge name={group.name} size={26} /><b>{group.name}</b></button>
+          <span className="company-meta">
+           {group.delayed > 0 && <span className="company-delayed">{group.delayed} delayed</span>}
+           {group.openCount > 0 && <span className="company-ready">{money(group.owed)} awaiting payment</span>}
+           <span>{group.rows.length} {group.rows.length === 1 ? 'statement' : 'statements'}</span>
+          </span>
+         </th>
+        </tr>
+        {groupOpen && group.rows.map(invoice => {
        const status = invoiceStatus(invoice)
        const open = isOpenStatement(invoice)
        return (
         <tr key={invoice.id} data-inactive={invoice.archived || undefined}>
          <td data-label="Statement no."><b>{invoice.invoice_number}</b></td>
-         <td data-label="Client / Project">{invoice.client_name}<small>{invoice.deal_title ?? invoice.project}{invoice.milestone_title ? ` · ${invoice.milestone_title}` : ''}</small></td>
+         <td data-label="Project">{invoice.deal_title ?? invoice.project}<small>{invoice.milestone_title}</small></td>
          <td data-label="Date issued">{date(invoice.issue_date)}</td>
          <td data-label="Due date">{date(invoice.due_date)}{open && <small><DueChip value={invoice.due_date} today={today} /></small>}</td>
          <td data-label="Amount"><Money value={invoiceAmount(invoice)} record={invoice} /></td>
@@ -1016,10 +1112,12 @@ export default function Dashboard({profile,onLogout}){
          </td>
         </tr>
        )
+        })}
+       </Fragment>
       })}
      </tbody>
     </table>
-    <Pager pager={invoicePager} label="billing statements" />
+    <Pager pager={invoicePager} label="clients" />
     {!shownInvoices.length && (showArchived.invoices
      ? <EmptyState icon={Archive} title="No archived billing statements" text={invoiceFilter === 'All' ? 'Billing statements you archive show here.' : `No archived ${invoiceFilter.toLowerCase()} billing statements.`} />
      : visibleInvoices.length
@@ -1033,12 +1131,13 @@ export default function Dashboard({profile,onLogout}){
  {page === 'Reports' && (
   <>
    <PageHeader title="Reports & Analytics" sub="Pipeline and revenue performance at a glance." />
+   <div className="period-bar">{periodSwitch}</div>
    {reportTotalsReady && (
     <div className="stats">
-     <Stat label="Revenue collected" value={money(paidValue)} icon={<Wallet />} />
-     <Stat label="Closed-deal win rate" value={analytics.pipeline.winRate === null ? '—' : formatWinRate(analytics.pipeline.winRate)} icon={<ChartNoAxesCombined />} />
-     <Stat label="Pipeline value" value={money(analytics.pipeline.openValue)} icon={<BriefcaseBusiness />} />
-     <Stat label="Weighted forecast" value={money(analytics.pipeline.weightedValue)} icon={<BriefcaseBusiness />} />
+     <Stat label="Revenue collected" value={money(periodAnalytics.billing.paidValue)} icon={<Wallet />} />
+     <Stat label="Closed-deal win rate" value={periodAnalytics.pipeline.winRate === null ? '—' : formatWinRate(periodAnalytics.pipeline.winRate)} icon={<ChartNoAxesCombined />} />
+     <Stat label="Pipeline value" value={money(periodAnalytics.pipeline.openValue)} icon={<BriefcaseBusiness />} />
+     <Stat label="Weighted forecast" value={money(periodAnalytics.pipeline.weightedValue)} icon={<BriefcaseBusiness />} />
     </div>
    )}
    {sourceStates.deals === 'ready' && <div className="toolbar report-toolbar"><ExportMenu label="Export deals" onExcel={exportDealsExcel} onCsv={exportDealsCsv} onPdf={exportDealsPdf} /></div>}
@@ -1049,9 +1148,9 @@ export default function Dashboard({profile,onLogout}){
       {sourceStates.deals === 'ready' ? (
        <div className="report-bars">
         {stages.map((stage, index) => {
-         const records = phpDeals.filter(deal => deal.stage === stage)
+         const records = periodDeals.filter(deal => deal.stage === stage)
          const value = records.reduce((sum, deal) => sum + (Number(deal.value) || 0), 0)
-         const totalValue = phpDeals.reduce((sum, deal) => sum + (Number(deal.value) || 0), 0)
+         const totalValue = periodDeals.reduce((sum, deal) => sum + (Number(deal.value) || 0), 0)
          const share = totalValue ? 100 * value / totalValue : 0
          return (
           <div key={stage}>
@@ -1071,8 +1170,8 @@ export default function Dashboard({profile,onLogout}){
     </div>
    </div>
    <div className="report-grid report-grid-even">
-    <Panel title="Top clients" sub="By total billed, all time">
-     {topClients.length === 0 ? <p className="report-state">No payments recorded yet. Clients appear here once a billing statement is paid.</p> : (
+    <Panel title="Top clients" sub={`By amount paid on statements issued, ${periodName.toLowerCase()}`}>
+     {topClients.length === 0 ? <p className="report-state">{period === 'all' ? 'No payments recorded yet. Clients appear here once a billing statement is paid.' : `No paid billing statements issued in this period (${periodName.toLowerCase()}).`}</p> : (
       <ol className="rank-list">
        {topClients.map((client, index) => {
         const top = Number(topClients[0].total_billed_php) || 1
@@ -1089,7 +1188,7 @@ export default function Dashboard({profile,onLogout}){
      )}
     </Panel>
     {admin ? (
-     <Panel title="Team performance" sub="Open pipeline and closed deals per owner (closed in the last 60 days)">
+     <Panel title="Team performance" sub={`Open pipeline and closed deals per owner, deals created or closed ${period === 'all' ? 'at any time' : period === 'month' ? 'this month' : 'this year'}`}>
       {teamStats.length === 0 ? <p className="report-state">No deals yet.</p> : (
        <div className="table-scroll">
         <table className="team-table">
@@ -1112,15 +1211,15 @@ export default function Dashboard({profile,onLogout}){
     ) : (
      <Panel title="Your pipeline" sub="Your open and recently closed deals">
       <div className="report-mini">
-       <div><span>Open deals</span><b>{analytics.pipeline.openCount}</b></div>
-       <div><span>Won</span><b>{analytics.pipeline.wonCount}</b></div>
-       <div><span>Lost</span><b>{analytics.pipeline.lostCount}</b></div>
-       <div><span>Win rate</span><b>{analytics.pipeline.winRate === null ? '—' : formatWinRate(analytics.pipeline.winRate)}</b></div>
+       <div><span>Open deals</span><b>{periodAnalytics.pipeline.openCount}</b></div>
+       <div><span>Won</span><b>{periodAnalytics.pipeline.wonCount}</b></div>
+       <div><span>Lost</span><b>{periodAnalytics.pipeline.lostCount}</b></div>
+       <div><span>Win rate</span><b>{periodAnalytics.pipeline.winRate === null ? '—' : formatWinRate(periodAnalytics.pipeline.winRate)}</b></div>
       </div>
      </Panel>
     )}
    </div>
-   <WorkspaceAnalytics analytics={analytics} sourceStates={sourceStates} formatMoney={money} wide />
+   <WorkspaceAnalytics analytics={periodAnalytics} sourceStates={sourceStates} formatMoney={money} wide />
   </>
  )}
  {/* ---------- Team (administrators) and Account settings pages ---------- */}
@@ -1221,15 +1320,18 @@ export default function Dashboard({profile,onLogout}){
  </RateContext.Provider>
 }
 /* Billing Statements: how much of what was billed has been collected, with the rest split by age. */
-function CollectionsSummary({ parts, format }) {
+function CollectionsSummary({ parts, format, title = 'Collections', period = '', control }) {
  const total = parts.reduce((sum, part) => sum + Math.max(0, part.value), 0)
  const share = value => (total > 0 ? (Math.max(0, value) / total) * 100 : 0)
  const percent = value => `${(Math.round(share(value) * 10) / 10).toFixed(1)}%`
  const collected = parts.find(part => part.key === 'paid')?.value ?? 0
  return <div className="collections">
   <div className="collections-head">
-   <div><b>Collections</b><small>{format(collected)} collected of {format(total)} billed</small></div>
-   <div className="collections-rate"><strong>{percent(collected)}</strong><small>collection rate</small></div>
+   <div><b>{title}</b><small>{format(collected)} collected of {format(total)} billed{period}</small></div>
+   <div className="collections-side">
+    {control}
+    <div className="collections-rate"><strong>{percent(collected)}</strong><small>collection rate</small></div>
+   </div>
   </div>
   <div className="collections-bar" role="img" aria-label={parts.map(part => `${part.label} ${percent(part.value)}`).join(', ')}>
    {parts.map(part => part.value > 0 && <span key={part.key} data-part={part.key} style={{ width: `${share(part.value)}%` }} />)}
@@ -1240,6 +1342,13 @@ function CollectionsSummary({ parts, format }) {
     <dd><b>{format(part.value)}</b><span>{percent(part.value)}</span></dd>
    </div>)}
   </dl>
+ </div>
+}
+
+/** Segmented buttons choosing a reporting period (e.g. Year-to-Date, This month, All time). */
+function PeriodSwitch({ value, options, onChange, label }) {
+ return <div className="pipeline-view-switch period-switch" role="group" aria-label={label}>
+  {options.map(([key, text]) => <button key={key} type="button" aria-pressed={value === key} onClick={() => onChange(key)}>{text}</button>)}
  </div>
 }
 

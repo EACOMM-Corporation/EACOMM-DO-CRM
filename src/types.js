@@ -133,7 +133,11 @@
  * address and milestone details are frozen when it is issued; it is never edited afterwards.
  * @typedef {Object} Invoice
  * @property {string} invoice_number       'YYYY-MM-NNN' from counters/invoices_YYYY.
- * @property {number} amount               Sum of the milestones, in `currency`; legacy records may use `total`.
+ * @property {number} amount               Total amount due in `currency`, VAT included; legacy records may use `total`.
+ * @property {'inclusive'|'exclusive'} [vat_mode]  Milestone amounts already included 12% VAT, or VAT was added on top.
+ * @property {number} [vat_rate]           0.12.
+ * @property {number} [vat_net]            Amount net of VAT.
+ * @property {number} [vat_amount]         The VAT.
  * @property {Currency} [currency]
  * @property {string[]} [milestone_ids]
  * @property {Array<{ milestone_id: string, name: string, description: string, percentage: number, amount: number }>} [items]

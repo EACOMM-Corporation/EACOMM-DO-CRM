@@ -427,3 +427,6 @@
   .welcome[data-compact] .welcomeActions { grid-area: auto; }
 }
 
+
+/* Period of the totals (Year-to-Date, this month, all time), above the figures. */
+.periodBar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 10px; color: var(--muted); font-size: var(--fs-sm); font-weight: 600; }

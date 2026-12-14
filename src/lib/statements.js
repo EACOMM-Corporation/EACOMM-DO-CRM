@@ -92,3 +92,35 @@ export function statementItems(statement) {
 export const MILESTONE_LABELS = { Pending: 'Pending', 'Ready to Invoice': 'Ready to bill', Invoiced: 'Billed', Paid: 'Paid' }
 /** The display name of a stored milestone status ('Pending' when empty). @param {string} [status] @returns {string} */
 export const milestoneLabel = status => MILESTONE_LABELS[status] ?? status ?? 'Pending'
+
+/** Philippine value-added tax rate. */
+export const VAT_RATE = 0.12
+/** How milestone amounts relate to VAT: already included, or added on top. */
+export const VAT_MODES = ['inclusive', 'exclusive']
+
+const cents = value => Math.round((Number(value) || 0) * 100) / 100
+
+/**
+ * The VAT breakdown of a sum of milestone amounts.
+ * inclusive: the amounts already contain 12% VAT (net = sum / 1.12, total = sum).
+ * exclusive: 12% VAT is added on top (net = sum, total = sum × 1.12).
+ * @param {number} sum   Milestone amounts added up.
+ * @param {'inclusive'|'exclusive'} mode
+ * @returns {{ mode: string, rate: number, net: number, vat: number, total: number }}
+ */
+export function vatBreakdown(sum, mode = 'inclusive') {
+  const base = cents(sum)
+  if (mode === 'exclusive') {
+    const vat = cents(base * VAT_RATE)
+    return { mode, rate: VAT_RATE, net: base, vat, total: cents(base + vat) }
+  }
+  const net = cents(base / (1 + VAT_RATE))
+  return { mode: 'inclusive', rate: VAT_RATE, net, vat: cents(base - net), total: base }
+}
+
+/** A statement's stored VAT breakdown, or null for statements issued before VAT was recorded. */
+export function statementVat(statement) {
+  if (!VAT_MODES.includes(statement?.vat_mode)) return null
+  const rate = Number.isFinite(statement.vat_rate) ? statement.vat_rate : VAT_RATE
+  return { mode: statement.vat_mode, rate, net: Number(statement.vat_net) || 0, vat: Number(statement.vat_amount) || 0, total: Number(statement.amount) || 0 }
+}

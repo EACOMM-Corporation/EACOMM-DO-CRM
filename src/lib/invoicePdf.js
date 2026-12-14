@@ -7,7 +7,7 @@ import { jsPDF } from 'jspdf'
 import { formatDate, invoiceAmount } from './format.js'
 import { currencyOf, formatCode, toPhp } from './currency.js'
 import { addressFieldsOf } from './address.js'
-import { longDate, statementItems, termWords, daysBetween, DEFAULT_TERM_DAYS } from './statements.js'
+import { longDate, statementItems, statementVat, termWords, daysBetween, DEFAULT_TERM_DAYS } from './statements.js'
 import { WORDMARK } from './wordmark.js'
 import { COMPANY, LOGO_FILE } from './company.js'
 
@@ -126,7 +126,8 @@ function flow(pdf, parts, x, y, maxWidth, lineHeight) {
 
 /**
  * Builds the billing statement to match the company's Word template: letterhead, title,
- * statement number and date, recipient, one table row per milestone, total, payment terms,
+ * statement number and date, recipient, one table row per milestone, the VAT rows (amount net
+ * of VAT and the 12% VAT, for statements that record it), total, payment terms,
  * and signatory. Cancelled and paid statements carry a stamp so a copy is never mistaken
  * for an open bill.
  * @param {object} statement  The invoices/{id} record (see types.js Invoice).
@@ -217,11 +218,25 @@ export async function buildStatementPdf(statement, status = statement.status) {
     amountLines.forEach((line, i) => pdf.text(line, amountCenter, amountTop + i * 12.2, { align: 'center' }))
     y += rowHeight
   }
-  if (y + 12.5 > pageBottom) { pdf.addPage(); y = 50 }
+  // VAT rows: the amount net of VAT and the VAT itself, then the total (VAT included).
+  const vat = statementVat(statement)
+  const vatRows = vat ? [
+    [vat.mode === 'inclusive' ? 'Amount Net of VAT' : 'Subtotal (VAT Exclusive)', vat.net],
+    [`${vat.mode === 'inclusive' ? 'VAT' : 'Add: VAT'} (${Math.round(vat.rate * 100)}%)`, vat.vat],
+  ] : []
+  if (y + 12.5 * (vatRows.length + 1) > pageBottom) { pdf.addPage(); y = 50 }
+  for (const [label, value] of vatRows) {
+    pdf.setLineWidth(0.5).rect(left, y, right - left, 12.5)
+    pdf.line(descRight, y, descRight, y + 12.5)
+    pdf.setFont(FONT, 'normal').setFontSize(10)
+    pdf.text(label, descRight - pad, y + 10.6, { align: 'right' })
+    pdf.text(formatCode(value, currency), amountCenter, y + 10.6, { align: 'center' })
+    y += 12.5
+  }
   pdf.setFillColor(217, 217, 217).rect(left, y, right - left, 12.5, 'FD')
   pdf.line(descRight, y, descRight, y + 12.5)
   pdf.setFont(FONT, 'bold').setFontSize(10)
-  pdf.text('Total Amount Due', descRight - pad, y + 10.6, { align: 'right' })
+  pdf.text(vat ? 'Total Amount Due (VAT Inclusive)' : 'Total Amount Due', descRight - pad, y + 10.6, { align: 'right' })
   pdf.text(formatCode(total, currency), amountCenter, y + 10.6, { align: 'center' })
   y += 12.5
 
@@ -374,16 +389,16 @@ const rateSummary = (rate, records) => (records.some(record => currencyOf(record
  * Billing statements report PDF: one row per statement with its amount and the PHP equivalent
  * (the PHP amount recorded at payment, otherwise today's rate).
  * @param {object[]} statements
- * @param {{ filter?: string, statusFor?: (statement: object) => string, rate?: number, archived?: boolean }} [options]
- *        filter is the status filter shown in the summary; rate is the USD → PHP rate.
+ * @param {{ filter?: string, client?: string, statusFor?: (statement: object) => string, rate?: number, archived?: boolean }} [options]
+ *        filter is the status filter shown in the summary; client the one client shown, if any; rate is the USD → PHP rate.
  * @returns {Promise<import('jspdf').jsPDF>}
  */
-export function buildInvoicesPdf(statements, { filter = 'All', statusFor = statement => statement.status, rate, archived = false } = {}) {
+export function buildInvoicesPdf(statements, { filter = 'All', client, statusFor = statement => statement.status, rate, archived = false } = {}) {
   const noun = archived ? 'archived billing statement' : 'billing statement'
   const count = `${statements.length} ${noun}${statements.length === 1 ? '' : 's'}`
   return buildReportPdf({
     title: archived ? 'Archived billing statements' : 'Billing statements',
-    summary: `${archived ? 'Archived · ' : ''}${filter === 'All' ? 'All statuses' : filter} · ${count}${rateSummary(rate, statements)}`,
+    summary: `${archived ? 'Archived · ' : ''}${client ? `${client} · ` : ''}${filter === 'All' ? 'All statuses' : filter} · ${count}${rateSummary(rate, statements)}`,
     empty: archived ? 'No archived billing statements to export.' : filter === 'All' ? 'No billing statements to export.' : 'No billing statements match this filter.',
     columnLayout: [
       ['Statement no.', 84], ['Client', 116], ['Project', 124], ['Issued', 74], ['Due', 74],
