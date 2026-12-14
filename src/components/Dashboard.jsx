@@ -837,7 +837,9 @@ export default function Dashboard({profile,onLogout}){
  const reportTotalsReady = recordsStatus(reportTotalsCollections, sourceStates) === 'ready'
 
  const invoicesDefinition = () => invoicesReport(shownInvoices, { statusFor: invoiceStatus, filter: invoiceFilter, client: clientName, rate, archived: showArchived.invoices })
- const dealsDefinition = () => dealsReport(visibleDeals, deal => accountLabel(deal.assignee_name), rate)
+ // The deals export follows the period chosen on Reports.
+ const exportedDeals = () => visibleDeals.filter(deal => dealInPeriod(deal, periodFrom))
+ const dealsDefinition = () => dealsReport(exportedDeals(), deal => accountLabel(deal.assignee_name), rate, periodName)
 
  // --- Exports: Excel (lib/xlsx.js), CSV (lib/reports.js) and PDF (lib/invoicePdf.js, loaded on demand) ---
  async function exportExcel(definition) {
@@ -868,7 +870,7 @@ export default function Dashboard({profile,onLogout}){
  async function exportDealsPdf() {
   try {
    const { downloadDealsPdf } = await import('../lib/invoicePdf.js')
-   await downloadDealsPdf(visibleDeals, rate)
+   await downloadDealsPdf(exportedDeals(), rate, periodName)
   } catch (error) {
    warn('Could not export the PDF: ' + error.message)
   }
@@ -997,6 +999,7 @@ export default function Dashboard({profile,onLogout}){
     milestones: phpMilestones,
    }}
    analytics={periodAnalytics}
+   period={period}
    periodControl={periodSwitch}
    periodName={periodName}
    sourceStatus={overviewSourceStatus}
@@ -1131,7 +1134,7 @@ export default function Dashboard({profile,onLogout}){
  {page === 'Reports' && (
   <>
    <PageHeader title="Reports & Analytics" sub="Pipeline and revenue performance at a glance." />
-   <div className="period-bar">{periodSwitch}</div>
+   <div className="period-bar period-bar-start"><span className="period-label">Period</span>{periodSwitch}</div>
    {reportTotalsReady && (
     <div className="stats">
      <Stat label="Revenue collected" value={money(periodAnalytics.billing.paidValue)} icon={<Wallet />} />
@@ -1142,9 +1145,9 @@ export default function Dashboard({profile,onLogout}){
    )}
    {sourceStates.deals === 'ready' && <div className="toolbar report-toolbar"><ExportMenu label="Export deals" onExcel={exportDealsExcel} onCsv={exportDealsCsv} onPdf={exportDealsPdf} /></div>}
    <div className="report-grid report-grid-even">
-    <BillingChart invoices={phpStatements} formatMoney={money} />
+    <BillingChart invoices={phpStatements} formatMoney={money} period={period} />
     <div className="report-stack">
-     <Panel title="Sales by stage" sub="Deal value in each stage, with its share of the total">
+     <Panel title="Sales by stage" sub={`Deal value in each stage, with its share of the total · ${periodName}`}>
       {sourceStates.deals === 'ready' ? (
        <div className="report-bars">
         {stages.map((stage, index) => {
@@ -1219,7 +1222,7 @@ export default function Dashboard({profile,onLogout}){
      </Panel>
     )}
    </div>
-   <WorkspaceAnalytics analytics={periodAnalytics} sourceStates={sourceStates} formatMoney={money} wide />
+   <WorkspaceAnalytics analytics={periodAnalytics} periodName={periodName} sourceStates={sourceStates} formatMoney={money} wide />
   </>
  )}
  {/* ---------- Team (administrators) and Account settings pages ---------- */}

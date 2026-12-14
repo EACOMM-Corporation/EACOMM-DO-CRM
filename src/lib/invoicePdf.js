@@ -426,12 +426,13 @@ export async function downloadInvoicesPdf(statements, options) {
  * Sales pipeline report PDF: deal, client, stage, value and value in PHP.
  * @param {object[]} deals
  * @param {number} rate  USD → PHP rate.
+ * @param {string} [period]  The period shown in the summary, e.g. 'Year-to-Date'.
  * @returns {Promise<import('jspdf').jsPDF>}
  */
-export function buildDealsPdf(deals, rate) {
+export function buildDealsPdf(deals, rate, period) {
   return buildReportPdf({
     title: 'Sales pipeline report',
-    summary: `${deals.length} ${deals.length === 1 ? 'deal' : 'deals'}${rateSummary(rate, deals)}`,
+    summary: `${period ? `${period} · ` : ''}${deals.length} ${deals.length === 1 ? 'deal' : 'deals'}${rateSummary(rate, deals)}`,
     empty: 'No deals to export.',
     columnLayout: [['Deal', 240], ['Client', 190], ['Stage', 110], ['Value', 110, 'right'], ['In PHP', undefined, 'right']],
     rows: deals.map(deal => {
@@ -448,6 +449,6 @@ export function buildDealsPdf(deals, rate) {
 }
 
 /** Builds the sales pipeline report and saves it as eacomm-sales-report.pdf. */
-export async function downloadDealsPdf(deals, rate) {
-  ;(await buildDealsPdf(deals, rate)).save('eacomm-sales-report.pdf')
+export async function downloadDealsPdf(deals, rate, period) {
+  ;(await buildDealsPdf(deals, rate, period)).save('eacomm-sales-report.pdf')
 }
