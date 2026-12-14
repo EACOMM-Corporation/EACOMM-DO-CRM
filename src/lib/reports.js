@@ -20,9 +20,10 @@ const rateLine = (rate, records) => (records.some(record => currencyOf(record) =
  * @param {object[]} deals
  * @param {(deal: object) => string} ownerFor  Name of the deal's owner.
  * @param {number} rate  USD → PHP rate.
+ * @param {string} [period]  The period shown in the subtitle, e.g. 'Year-to-Date'.
  * @returns {{ filename: string, sheetName: string, title: string, subtitle: string, generated: string, totalLabel: string, columns: object[], rows: any[][] }}
  */
-export function dealsReport(deals, ownerFor, rate) {
+export function dealsReport(deals, ownerFor, rate, period) {
   const rows = [...deals]
     .sort((a, b) => (STAGE_ORDER.indexOf(a.stage) - STAGE_ORDER.indexOf(b.stage)) || toPhp(b.value, currencyOf(b), rate) - toPhp(a.value, currencyOf(a), rate))
     .map(deal => {
@@ -48,7 +49,7 @@ export function dealsReport(deals, ownerFor, rate) {
     filename: `eacomm-sales-report-${manilaToday()}`,
     sheetName: 'Sales report',
     title: 'Sales Pipeline Report',
-    subtitle: `${plural(rows.length, 'deal')}${rateLine(rate, deals)}`,
+    subtitle: `${period ? `${period} · ` : ''}${plural(rows.length, 'deal')}${rateLine(rate, deals)}`,
     generated: generatedOn(),
     totalLabel: 'Total',
     columns: [

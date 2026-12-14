@@ -10,6 +10,7 @@ import { formatWinRate } from './workspaceAnalytics.js'
 import { calendarDay, useWorkspaceDay } from './workspaceDates.js'
 import { attentionItems, plural } from './attention.js'
 import { invoiceAmount, manilaToday } from '../lib/format.js'
+import { dayString } from '../lib/period.js'
 import styles from './DashboardOverview.module.css'
 
 const MAX_VISIBLE_DEALS = 6
@@ -79,6 +80,30 @@ function lastMonths(count) {
   })
 }
 
+/**
+ * Chart bars for a reporting period: each day of this month ('month'), each month of this year
+ * ('ytd'), or every month since the first statement ('all', at least 6). Keys are 'YYYY-MM-DD'
+ * for days and 'YYYY-MM' for months.
+ */
+function periodBuckets(period, invoices) {
+  const today = manilaToday()
+  const [year, month, day] = today.split('-').map(Number)
+  if (period === 'month') {
+    return Array.from({ length: day }, (_, i) => {
+      const date = new Date(Date.UTC(year, month - 1, i + 1))
+      return { key: date.toISOString().slice(0, 10), short: String(i + 1), long: date.toLocaleDateString('en-PH', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' }) }
+    })
+  }
+  if (period === 'ytd') return lastMonths(month)
+  const first = invoices.map(invoice => monthKey(invoice.issue_date)).filter(Boolean).sort()[0]
+  const count = first ? (year - Number(first.slice(0, 4))) * 12 + month - Number(first.slice(5, 7)) + 1 : 6
+  const months = lastMonths(Math.max(6, count))
+  // Past a year, month labels carry the year ('Jan 26').
+  return months.length > 12 ? months.map(m => ({ ...m, short: `${m.short} ${m.key.slice(2, 4)}` })) : months
+}
+
+const PERIOD_SPAN = { ytd: 'this year', month: 'this month', all: 'since the first statement' }
+
 const niceMax = value => {
   if (value <= 0) return 1
   const step = 10 ** Math.floor(Math.log10(value))
@@ -88,26 +113,32 @@ const niceMax = value => {
 const compactPeso = new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP', notation: 'compact', maximumFractionDigits: 1 })
 
 /**
- * Bar chart of amounts billed (by issue month) and collected (by paid month) over the last 6
- * or 12 months. Cancelled statements are left out.
+ * Bar chart of amounts billed (by issue date) and collected (by paid date). Cancelled statements
+ * are left out. With a period it covers that period (days of this month, months of this year, or
+ * every month since the first statement); without one, the last 6 or 12 months.
  * @param {object} props
  * @param {object[]} props.invoices  Billing statements with amounts already in PHP.
  * @param {(value: number) => string} props.formatMoney
+ * @param {'ytd'|'month'|'all'} [props.period]
  */
-export function BillingChart({ invoices, formatMoney }) {
+export function BillingChart({ invoices, formatMoney, period }) {
   const [span, setSpan] = useState(6)
   const [hover, setHover] = useState(null)
   const titleId = useId()
-  const months = lastMonths(span)
+  const months = period ? periodBuckets(period, invoices) : lastMonths(span)
+  const keyOf = period === 'month' ? dayString : monthKey
+  const spanText = period ? PERIOD_SPAN[period] : `in the last ${span} months`
+  // Many bars: label every few, so the labels do not run together.
+  const labelStep = Math.ceil(months.length / 12)
   const totals = Object.fromEntries(months.map(m => [m.key, { billed: 0, collected: 0 }]))
 
   for (const invoice of invoices) {
     const status = String(invoice.status ?? '').toLowerCase()
     if (status === 'void' || status === 'cancelled') continue
     const amount = invoiceAmount(invoice)
-    const issued = monthKey(invoice.issue_date)
+    const issued = keyOf(invoice.issue_date)
     if (totals[issued]) totals[issued].billed += amount
-    const paid = status === 'paid' ? monthKey(invoice.paid_at) ?? issued : null
+    const paid = status === 'paid' ? keyOf(invoice.paid_at) ?? issued : null
     if (totals[paid]) totals[paid].collected += amount
   }
 
@@ -123,11 +154,13 @@ export function BillingChart({ invoices, formatMoney }) {
         <div>
           <h2 id={titleId}>Billing insights</h2>
           <p className={styles.bigFigure}>{formatMoney(collected)} <span>collected</span></p>
-          <p className={styles.cardSub}>{formatMoney(billed)} billed in the last {span} months</p>
+          <p className={styles.cardSub}>{formatMoney(billed)} billed {spanText}</p>
         </div>
-        <div className={styles.segmented} role="group" aria-label="Chart period">
-          {[6, 12].map(n => <button key={n} type="button" aria-pressed={span === n} onClick={() => setSpan(n)}>{n} months</button>)}
-        </div>
+        {!period && (
+          <div className={styles.segmented} role="group" aria-label="Chart period">
+            {[6, 12].map(n => <button key={n} type="button" aria-pressed={span === n} onClick={() => setSpan(n)}>{n} months</button>)}
+          </div>
+        )}
       </header>
 
       <div className={styles.legend} aria-hidden="true">
@@ -136,7 +169,7 @@ export function BillingChart({ invoices, formatMoney }) {
       </div>
 
       {billed === 0 && collected === 0 && (
-        <p className={styles.chartEmpty}>No billing statements were issued or paid in the last {span} months. Bars appear here once billing starts.</p>
+        <p className={styles.chartEmpty}>No billing statements were issued or paid {spanText}. Bars appear here once billing starts.</p>
       )}
       <div className={styles.chart} data-empty={(billed === 0 && collected === 0) || undefined}>
         <div className={styles.axis} aria-hidden="true">
@@ -152,7 +185,7 @@ export function BillingChart({ invoices, formatMoney }) {
                 <span className={styles.billedBar} style={{ height: `${(m.billed / max) * 100}%` }} />
                 <span className={styles.collectedBar} style={{ height: `${(m.collected / max) * 100}%` }} />
               </div>
-              <span className={styles.monthLabel}>{m.short}</span>
+              <span className={styles.monthLabel}>{i % labelStep === 0 ? m.short : ''}</span>
               {hover === i && (
                 <div className={styles.tooltip} role="presentation" data-edge={i < 2 ? 'start' : i > series.length - 3 ? 'end' : undefined}>
                   <b>{m.long}</b>
@@ -255,7 +288,7 @@ const ID_CARD_KEY = 'eacomm-crm:show-id-card'
  * @param {() => void} props.onAddDeal
  * @param {(deal: object) => void} props.onOpenDeal
  */
-export default function DashboardOverview({ displayName, roleLabel, photo, stages, data, analytics, periodControl, periodName, sourceStatus, formatMoney, formatDate, todayLabel, onNavigate, onAddDeal, onOpenDeal }) {
+export default function DashboardOverview({ displayName, roleLabel, photo, stages, data, analytics, period, periodControl, periodName, sourceStatus, formatMoney, formatDate, todayLabel, onNavigate, onAddDeal, onOpenDeal }) {
   const [selectedStage, setSelectedStage] = useState(null)
   const today = useWorkspaceDay()
   // The ID card is decoration, so it is off unless someone turns it on (remembered per browser).
@@ -269,7 +302,7 @@ export default function DashboardOverview({ displayName, roleLabel, photo, stage
   const attentionTitleId = useId()
   const ready = sourceStatus === 'ready'
 
-  // deals and analytics cover the chosen period; Needs attention and the chart use every record.
+  // deals, analytics and the chart cover the chosen period; Needs attention uses every record.
   const { clientCount, deals, allDeals = deals, invoices, milestones = [] } = data
   const { pipeline, billing } = analytics
   const metrics = [
@@ -414,7 +447,7 @@ export default function DashboardOverview({ displayName, roleLabel, photo, stage
           </div>
 
           <div className={styles.row}>
-            <BillingChart invoices={invoices} formatMoney={formatMoney} />
+            <BillingChart invoices={invoices} formatMoney={formatMoney} period={period} />
             <PipelineRing stageSummary={stageSummary} selected={selectedStage} onSelect={setSelectedStage} formatMoney={formatMoney} totalDeals={deals.length} />
           </div>
 

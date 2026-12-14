@@ -149,25 +149,26 @@ function AiSummary({ source }) {
  * Topic tabs with the matching figures and an AI summary.
  * @param {object} props
  * @param {ReturnType<typeof import('./workspaceAnalytics.js').buildWorkspaceAnalytics>} props.analytics
+ * @param {string} [props.periodName]  The period the figures cover, shown in the heading.
  * @param {Record<string, 'loading'|'ready'|'error'>} props.sourceStates  Listener state per collection.
  * @param {(value: number) => string} props.formatMoney
  * @param {'pipeline'|'billing'|'followUps'} [props.initialTopic]
  * @param {boolean} [props.wide]  Wider layout for the Reports page.
  */
-export default function WorkspaceAnalytics({ analytics, sourceStates, formatMoney, initialTopic = 'pipeline', wide = false }) {
+export default function WorkspaceAnalytics({ analytics, periodName, sourceStates, formatMoney, initialTopic = 'pipeline', wide = false }) {
   const headingId = useId()
   const [topic, setTopic] = useState(initialTopic)
   const facts = topicFacts(topic, analytics, formatMoney)
   const { label, collections } = topics[topic]
   const sourceStatus = recordsStatus(collections, sourceStates)
   const source = [
-    `Current workspace figures for ${label}.`,
+    `Current workspace figures for ${label}${periodName ? `, ${periodName}` : ''}.`,
     ...facts.map(([label, value]) => `${label}: ${value}.`),
   ].join('\n')
 
   return (
     <section className={`panel ${styles.panel}`} aria-labelledby={headingId}>
-      <header><h2 id={headingId}>Analytics</h2></header>
+      <header><h2 id={headingId}>Analytics{periodName ? ` · ${periodName}` : ''}</h2></header>
       <div className={wide ? `${styles.content} ${styles.wide}` : styles.content}>
         <label className={`field ${styles.topic}`}>
           <span>Analysis topic</span>
