@@ -389,16 +389,16 @@ const rateSummary = (rate, records) => (records.some(record => currencyOf(record
  * Billing statements report PDF: one row per statement with its amount and the PHP equivalent
  * (the PHP amount recorded at payment, otherwise today's rate).
  * @param {object[]} statements
- * @param {{ filter?: string, client?: string, statusFor?: (statement: object) => string, rate?: number, archived?: boolean }} [options]
- *        filter is the status filter shown in the summary; client the one client shown, if any; rate is the USD → PHP rate.
+ * @param {{ filter?: string, statusFor?: (statement: object) => string, rate?: number, archived?: boolean }} [options]
+ *        filter is the status filter shown in the summary; rate is the USD → PHP rate.
  * @returns {Promise<import('jspdf').jsPDF>}
  */
-export function buildInvoicesPdf(statements, { filter = 'All', client, statusFor = statement => statement.status, rate, archived = false } = {}) {
+export function buildInvoicesPdf(statements, { filter = 'All', statusFor = statement => statement.status, rate, archived = false } = {}) {
   const noun = archived ? 'archived billing statement' : 'billing statement'
   const count = `${statements.length} ${noun}${statements.length === 1 ? '' : 's'}`
   return buildReportPdf({
     title: archived ? 'Archived billing statements' : 'Billing statements',
-    summary: `${archived ? 'Archived · ' : ''}${client ? `${client} · ` : ''}${filter === 'All' ? 'All statuses' : filter} · ${count}${rateSummary(rate, statements)}`,
+    summary: `${archived ? 'Archived · ' : ''}${filter === 'All' ? 'All statuses' : filter} · ${count}${rateSummary(rate, statements)}`,
     empty: archived ? 'No archived billing statements to export.' : filter === 'All' ? 'No billing statements to export.' : 'No billing statements match this filter.',
     columnLayout: [
       ['Statement no.', 84], ['Client', 116], ['Project', 124], ['Issued', 74], ['Due', 74],
