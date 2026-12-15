@@ -5,6 +5,17 @@ import { db } from '../firebase/config.js'
 /** @typedef {import('../types.js').Deal} Deal */
 /** @typedef {import('../types.js').DealStage} DealStage */
 
+/**
+ * Listens to one deal, for opening a contract older than the deals the dashboard loads.
+ * onDeal gets the deal, or null if it no longer exists. Returns the function that stops listening.
+ * @param {string} id
+ * @param {(deal: (Deal & { id: string }) | null) => void} onDeal
+ * @param {(error: Error) => void} onError
+ */
+export function watchDeal(id, onDeal, onError) {
+  return onSnapshot(doc(db, 'deals', id), snapshot => onDeal(snapshot.exists() ? { ...snapshot.data(), id: snapshot.id } : null), onError)
+}
+
 /** Pipeline stages in board order. */
 export const STAGES = ['Lead', 'Qualified', 'Proposal Sent', 'Closed Won', 'Closed Lost']
 const CLOSED = ['Closed Won', 'Closed Lost']
