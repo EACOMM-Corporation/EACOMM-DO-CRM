@@ -40,10 +40,11 @@ const shareFor = value => list => shareOfList(list, value)
  * @param {(statement: object) => void} props.onMarkPaid
  * @param {(statement: object) => void} props.onCancelStatement
  * @param {(statement: object) => void} props.onDownload
+ * @param {(statement: object) => void} [props.onOpenStatement]  Shows a statement's full details.
  */
 export default function DealDrawer({
   deal, milestones, statements, ownerName, today, isAdmin, busy, formatDate, statusFor, author,
-  onClose, onEdit, onArchive, onMoveStage, onSchedule, onMilestoneStatus, onCreateStatement, onMarkPaid, onCancelStatement, onDownload,
+  onClose, onEdit, onArchive, onMoveStage, onSchedule, onMilestoneStatus, onCreateStatement, onMarkPaid, onCancelStatement, onDownload, onOpenStatement,
 }) {
   useEffect(() => {
     const onKey = event => { if (event.key === 'Escape') onClose() }
@@ -165,7 +166,9 @@ export default function DealDrawer({
                 return (
                   <li key={statement.id}>
                     <div className="ms-main">
-                      <b>{statement.invoice_number}</b>
+                      {onOpenStatement
+                        ? <button type="button" className="row-open" onClick={() => onOpenStatement(statement)} title="Show billing statement details"><b>{statement.invoice_number}</b></button>
+                        : <b>{statement.invoice_number}</b>}
                       <small>{statement.milestone_title || 'Milestone payment'}</small>
                       <small>Issued {formatDate(statement.issue_date)} · due {formatDate(statement.due_date)}</small>
                     </div>

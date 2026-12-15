@@ -19,6 +19,7 @@ import ClientDrawer from './ClientDrawer.jsx'
 import MilestoneScheduleForm from './MilestoneScheduleForm.jsx'
 import StatementForm from './StatementForm.jsx'
 import DealDrawer from './DealDrawer.jsx'
+import StatementDrawer from './StatementDrawer.jsx'
 import TeamPage from './TeamPage.jsx'
 import WorkspaceAnalytics from './WorkspaceAnalytics.jsx'
 import { buildWorkspaceAnalytics, formatWinRate, recordsStatus } from './workspaceAnalytics.js'
@@ -346,6 +347,9 @@ export default function Dashboard({profile,onLogout}){
  const [signingOut, setSigningOut] = useState(false)
  const [noticeAction, setNoticeAction] = useState(null)
  const [drawerDealId, setDrawerDealId] = useState(null)
+ const [drawerStatementId, setDrawerStatementId] = useState(null)
+ // A contract opened from Milestones whose deal is older than the deals loaded here.
+ const [fetchedDeal, setFetchedDeal] = useState(null)
  const [clientDrawerId, setClientDrawerId] = useState(null)
  const [schedulePreset, setSchedulePreset] = useState('')
  const [statementPreset, setStatementPreset] = useState({ dealId: '', milestoneId: '' })
@@ -536,6 +540,18 @@ export default function Dashboard({profile,onLogout}){
   }
  }
  function openDeal(deal) { setDrawerDealId(deal.id) }
+ // Contract details (the deal drawer) from Milestones or a billing statement.
+ function openContract(dealId) { setDrawerStatementId(null); setDrawerDealId(dealId) }
+ function openStatement(statement) { setDrawerDealId(null); setDrawerStatementId(statement.id) }
+ // A table row opens its details, unless the click was on one of the row's own controls.
+ const rowOpen = open => event => { if (!event.target.closest('button:not(.row-open), select, a, input, textarea, label')) open() }
+ /** A teammate's name from their uid. */
+ function personName(uid) {
+  if (!uid) return ''
+  if (uid === profile.uid) return displayName
+  const person = users.find(user => user.id === uid)
+  return person ? accountLabel(person.full_name, person.role) : ''
+ }
  // Money figures for a client's details, in PHP (USD at the current rate).
  function clientFigures360(clientId) {
   const won = visibleDeals.filter(d => d.client_id === clientId && d.stage === 'Closed Won')
@@ -548,7 +564,15 @@ export default function Dashboard({profile,onLogout}){
    collected: sum(paid), paidCount: paid.length, outstanding: sum(open), openCount: open.length,
   }
  }
- const drawerDeal = drawerDealId ? visibleDeals.find(d => d.id === drawerDealId) : null
+ // Deals outside the loaded window (closed before this year) are fetched and kept live while open.
+ const drawerDealLoaded = !drawerDealId || deals.some(d => d.id === drawerDealId)
+ useEffect(() => {
+  if (drawerDealLoaded) return
+  return dealService.watchDeal(drawerDealId, setFetchedDeal, error => { setNoticeTone('error'); setNotice('Could not open the contract: ' + error.message) })
+ }, [drawerDealId, drawerDealLoaded])
+ const drawerDeal = !drawerDealId ? null
+  : visibleDeals.find(d => d.id === drawerDealId) ?? (fetchedDeal?.id === drawerDealId && !fetchedDeal.archived ? fetchedDeal : null)
+ const drawerStatement = drawerStatementId ? ownInvoices.find(s => s.id === drawerStatementId) : null
  const clientDrawer = clientDrawerId ? visibleClients.find(c => c.id === clientDrawerId) : null
 
  // --- Actions: milestone schedules and billing statements (services/milestones.js, services/billing.js) ---
@@ -1007,7 +1031,7 @@ export default function Dashboard({profile,onLogout}){
  {/* ---------- Sales Pipeline page: board or sheet view; dropping a deal on a stage moves it ---------- */}
  {page==='Sales Pipeline'&&<><PageHeader title="Sales Pipeline" sub="Drag deals between stages; changes sync live for everyone." figures={pipelineFigures} action={openNewDeal} actionLabel="Add deal"/><div className="pipeline-controls"><div className="pipeline-view-switch" role="group" aria-label="Pipeline layout"><button type="button" aria-pressed={!showArchived.deals&&pipelineView==='board'} onClick={()=>{choosePipelineView('board');setShowArchived(c=>({...c,deals:false}))}}><LayoutGrid size={15} aria-hidden="true"/> Board</button><button type="button" aria-pressed={!showArchived.deals&&pipelineView==='sheet'} onClick={()=>{choosePipelineView('sheet');setShowArchived(c=>({...c,deals:false}))}}><Rows3 size={15} aria-hidden="true"/> Sheet</button></div>{!showArchived.deals&&<PeriodSwitch value={pipelinePeriod} options={PIPELINE_PERIODS} onChange={setPipelinePeriod} label="Deals shown"/>}{archivedToggle('deals',archivedDeals.length)}</div>{!showArchived.deals&&pipelineView==='board'&&<div className="stage-tabs" role="tablist" aria-label="Pipeline stage">{stages.map(s=><button key={s} type="button" role="tab" aria-selected={boardStage===s} onClick={()=>setBoardStage(s)}>{s}<span>{pipelineDeals.filter(d=>d.stage===s).length}</span></button>)}</div>}{!showArchived.deals&&<><DndContext sensors={dragSensors} collisionDetection={closestCenter} onDragStart={({active})=>setDraggingDealId(active.id)} onDragCancel={()=>setDraggingDealId(null)} onDragEnd={({active,over})=>{setDraggingDealId(null);if(over&&stages.includes(String(over.id))){const d=visibleDeals.find(x=>x.id===active.id);if(d&&d.stage!==over.id)moveDeal(d.id,String(over.id))}}}>{pipelineView==='board'?<div className="kanban">{stages.map(s=><StageColumn key={s} stage={s} today={today} active={boardStage===s} deals={pipelineDeals.filter(d=>d.stage===s)} onOpen={openDeal} onMove={moveDeal}/>)}</div>:<PipelineSheet deals={pipelineDeals} today={today} onEdit={d=>{setEditing(d);setModal('deal')}} onOpen={openDeal} onMove={moveDeal}/>}{pipelineView==='sheet'&&<DragOverlay dropAnimation={null}>{draggingDealId&&(()=>{const d=visibleDeals.find(x=>x.id===draggingDealId);return d&&<div className="sheet-drag-chip"><GripVertical size={14} aria-hidden="true"/><b>{d.title}</b><Money value={d.value} record={d}/></div>})()}</DragOverlay>}</DndContext><p className="hint">{pipelinePeriod==='ytd'?'Year-to-Date shows deals created or closed this year. ':''}{pipelineView==='sheet'?'Click a deal to see its billing, notes, and next step. Drag a deal by its handle onto another stage to move it. Stage totals are in PHP.':'Click a deal to see its billing, notes, and next step. Drag a card to another column to change its stage. Column totals are in PHP.'}</p></>}{showArchived.deals&&<section className="panel"><header><div><b>Archived deals</b><small>Hidden from the pipeline, milestones, and reports. Restore one to bring it back.</small></div></header>{archivedDeals.length===0?<EmptyState icon={Archive} title="No archived deals" text="Deals you archive show here."/>:<div className="table-scroll archived-deals"><table><thead><tr><th>Deal</th><th>Client</th><th>Stage</th><th>Value</th><th><span className="sr-only">Actions</span></th></tr></thead><tbody>{archivedDeals.map(d=><tr key={d.id} data-inactive><td data-label="Deal"><b>{d.title}</b></td><td data-label="Client">{d.client_name}</td><td data-label="Stage">{d.stage}</td><td data-label="Value"><Money value={d.value} record={d}/></td><td data-label="Actions" className="row-actions"><button type="button" className="small-action" onClick={()=>restoreRecord('deals',d,d.title||'Deal')}><ArchiveRestore size={14} aria-hidden="true"/> Restore</button></td></tr>)}</tbody></table></div>}</section>}{usdInUse&&<p className="hint">{rateNote}</p>}</>}
  {/* ---------- Milestones page: companies, then projects (deals), then their milestone payments ---------- */}
- {page==='Milestones'&&<><PageHeader title="Milestones" sub="Milestone payments for closed-won deals, from pending to paid. Target dates are tentative; each billing statement sets its own due date." action={()=>openBillingModal('milestone')} actionLabel="Create milestone payments"/><div className="stats compact"><Stat label="Scheduled" value={visibleMilestones.length} icon={<Clock3/>}/><Stat label="Ready to bill" value={visibleMilestones.filter(m=>m.status==='Ready to Invoice').length} icon={<Receipt/>}/><Stat label="Billed" value={visibleMilestones.filter(m=>m.status==='Invoiced').length} icon={<FileDown/>}/><Stat label="Paid" value={visibleMilestones.filter(m=>m.status==='Paid').length} icon={<CheckCircle2/>}/></div><div className="toolbar"><div className="search"><Search size={16}/><input aria-label="Search milestones" placeholder="Search milestones, clients, deals…" value={milestoneQuery} onChange={e=>{setMilestoneQuery(e.target.value);milestonePager.setPage(0)}}/></div>{archivedToggle('milestones',archivedMilestones.length,()=>milestonePager.setPage(0))}<div className="invoice-status-filter"><span>Status</span><DashboardDropdown label={milestoneTabs.find(([status])=>status===milestoneTab)[1]} accessibleLabel={`Filter milestones by status, ${milestoneTabs.find(([status])=>status===milestoneTab)[1].toLowerCase()}`} alignEnd options={milestoneTabs.map(([status,label])=>({label,count:milestoneTabCount(status),checked:status===milestoneTab,select:()=>{setMilestoneTab(status);milestonePager.setPage(0)}}))}/></div></div>{archivedNote('milestones','milestones',()=>milestonePager.setPage(0))}<div className="table-wrap"><table className="milestone-table"><thead><tr><SortTh sort={milestoneSort} column="name">Milestone</SortTh><SortTh sort={milestoneSort} column="share" className="num">Share</SortTh><SortTh sort={milestoneSort} column="amount" className="num">Amount</SortTh><SortTh sort={milestoneSort} column="due">Target date</SortTh><SortTh sort={milestoneSort} column="status">Status</SortTh>{admin&&<th><span className="sr-only">Actions</span></th>}</tr></thead><tbody>{milestonePager.items.map(group=>{const open=openCompanies.has(group.key);return <Fragment key={group.key}><tr className="company-row" data-open={open||undefined} onClick={()=>toggleCompany(group.key)}><th colSpan={admin?6:5} scope="rowgroup"><button type="button" className="company-toggle" aria-expanded={open}><ChevronDown size={16} aria-hidden="true"/><InitialsBadge name={group.name} size={26}/><b>{group.name}</b></button><span className="company-meta">{group.ready>0&&<span className="company-ready">{group.ready} ready to bill</span>}<span>{group.deals.length} {group.deals.length===1?'deal':'deals'}</span><span>{group.count} {group.count===1?'milestone':'milestones'}</span><span>{group.paid} paid</span></span></th></tr>{open&&group.deals.map(deal=>{const m=deal.milestones[0];const info=deal.info;return <Fragment key={deal.key}><tr className="project-row"><th colSpan={admin?6:5} scope="colgroup"><span className="project-name"><BriefcaseBusiness size={14} aria-hidden="true"/><b>{m.deal_title||'Untitled project'}</b></span><span className="project-progress" title={`${pct(info.paid)} paid · ${pct(info.billed)} billed · ${pct(info.open)} scheduled · ${pct(info.unscheduled)} not scheduled yet`}><span className="mini-bar" role="img" aria-label={`${pct(info.paid)} of the deal paid, ${pct(info.billed)} billed, ${pct(info.open)} scheduled, ${pct(info.unscheduled)} not scheduled yet`}>{[['paid',info.paid],['billed',info.billed],['open',info.open]].map(([part,value])=>value>0&&<i key={part} data-part={part} style={{width:`${value}%`}}/>)}</span><b>{pct(info.paid)} paid</b>{info.billed>0&&<small>{pct(info.billed)} billed</small>}</span></th></tr>{deal.milestones.map(m=><Fragment key={m.id}><tr className="milestone-row"><td data-label="Milestone" data-inactive={m.archived||undefined}><b>{m.name}</b>{m.description&&<small>{m.description}</small>}{m.line_items?.length>0&&<small className="milestone-items" title={m.line_items.map(item=>item.name).join(', ')}>{m.line_items.length} {m.line_items.length===1?'item':'items'}: {m.line_items.map(item=>item.name).join(', ')}</small>}</td><td data-label="Share" className="num">{shareOf(m,dealValueOf(m.deal_id))}%</td><td data-label="Amount" className="num"><Money value={m.amount} record={m}/></td><td data-label="Target date">{date(m.due_date)}<small>Tentative</small></td><td data-label="Status">{/* Editable rows change status in place; the rest just show it. */}{m.archived?<StatusPill value="Archived"/>:editableMilestoneStatuses.includes(m.status)&&!m.invoice_id
+ {page==='Milestones'&&<><PageHeader title="Milestones" sub="Milestone payments for closed-won deals, from pending to paid. Target dates are tentative; each billing statement sets its own due date." action={()=>openBillingModal('milestone')} actionLabel="Create milestone payments"/><div className="stats compact"><Stat label="Scheduled" value={visibleMilestones.length} icon={<Clock3/>}/><Stat label="Ready to bill" value={visibleMilestones.filter(m=>m.status==='Ready to Invoice').length} icon={<Receipt/>}/><Stat label="Billed" value={visibleMilestones.filter(m=>m.status==='Invoiced').length} icon={<FileDown/>}/><Stat label="Paid" value={visibleMilestones.filter(m=>m.status==='Paid').length} icon={<CheckCircle2/>}/></div><div className="toolbar"><div className="search"><Search size={16}/><input aria-label="Search milestones" placeholder="Search milestones, clients, deals…" value={milestoneQuery} onChange={e=>{setMilestoneQuery(e.target.value);milestonePager.setPage(0)}}/></div>{archivedToggle('milestones',archivedMilestones.length,()=>milestonePager.setPage(0))}<div className="invoice-status-filter"><span>Status</span><DashboardDropdown label={milestoneTabs.find(([status])=>status===milestoneTab)[1]} accessibleLabel={`Filter milestones by status, ${milestoneTabs.find(([status])=>status===milestoneTab)[1].toLowerCase()}`} alignEnd options={milestoneTabs.map(([status,label])=>({label,count:milestoneTabCount(status),checked:status===milestoneTab,select:()=>{setMilestoneTab(status);milestonePager.setPage(0)}}))}/></div></div>{archivedNote('milestones','milestones',()=>milestonePager.setPage(0))}<div className="table-wrap"><table className="milestone-table"><thead><tr><SortTh sort={milestoneSort} column="name">Milestone</SortTh><SortTh sort={milestoneSort} column="share" className="num">Share</SortTh><SortTh sort={milestoneSort} column="amount" className="num">Amount</SortTh><SortTh sort={milestoneSort} column="due">Target date</SortTh><SortTh sort={milestoneSort} column="status">Status</SortTh>{admin&&<th><span className="sr-only">Actions</span></th>}</tr></thead><tbody>{milestonePager.items.map(group=>{const open=openCompanies.has(group.key);return <Fragment key={group.key}><tr className="company-row" data-open={open||undefined} onClick={()=>toggleCompany(group.key)}><th colSpan={admin?6:5} scope="rowgroup"><button type="button" className="company-toggle" aria-expanded={open}><ChevronDown size={16} aria-hidden="true"/><InitialsBadge name={group.name} size={26}/><b>{group.name}</b></button><span className="company-meta">{group.ready>0&&<span className="company-ready">{group.ready} ready to bill</span>}<span>{group.deals.length} {group.deals.length===1?'deal':'deals'}</span><span>{group.count} {group.count===1?'milestone':'milestones'}</span><span>{group.paid} paid</span></span></th></tr>{open&&group.deals.map(deal=>{const m=deal.milestones[0];const info=deal.info;return <Fragment key={deal.key}><tr className="project-row" onClick={()=>openContract(m.deal_id)}><th colSpan={admin?6:5} scope="colgroup"><button type="button" className="project-name row-open" title="Show contract details"><BriefcaseBusiness size={14} aria-hidden="true"/><b>{m.deal_title||'Untitled project'}</b></button><span className="project-progress" title={`${pct(info.paid)} paid · ${pct(info.billed)} billed · ${pct(info.open)} scheduled · ${pct(info.unscheduled)} not scheduled yet`}><span className="mini-bar" role="img" aria-label={`${pct(info.paid)} of the deal paid, ${pct(info.billed)} billed, ${pct(info.open)} scheduled, ${pct(info.unscheduled)} not scheduled yet`}>{[['paid',info.paid],['billed',info.billed],['open',info.open]].map(([part,value])=>value>0&&<i key={part} data-part={part} style={{width:`${value}%`}}/>)}</span><b>{pct(info.paid)} paid</b>{info.billed>0&&<small>{pct(info.billed)} billed</small>}</span></th></tr>{deal.milestones.map(m=><Fragment key={m.id}><tr className="milestone-row" onClick={rowOpen(()=>openContract(m.deal_id))}><td data-label="Milestone" data-inactive={m.archived||undefined}><b>{m.name}</b>{m.description&&<small>{m.description}</small>}{m.line_items?.length>0&&<small className="milestone-items" title={m.line_items.map(item=>item.name).join(', ')}>{m.line_items.length} {m.line_items.length===1?'item':'items'}: {m.line_items.map(item=>item.name).join(', ')}</small>}</td><td data-label="Share" className="num">{shareOf(m,dealValueOf(m.deal_id))}%</td><td data-label="Amount" className="num"><Money value={m.amount} record={m}/></td><td data-label="Target date">{date(m.due_date)}<small>Tentative</small></td><td data-label="Status">{/* Editable rows change status in place; the rest just show it. */}{m.archived?<StatusPill value="Archived"/>:editableMilestoneStatuses.includes(m.status)&&!m.invoice_id
    ? <select className="status-select" data-tone={m.status==='Ready to Invoice'?'positive':'neutral'} aria-label={`Status for ${m.name}`} value={m.status} disabled={billingBusy} onChange={event=>changeMilestone(m,event.target.value)}>
       {editableMilestoneStatuses.map(status => <option key={status} value={status}>{milestoneLabel(status)}</option>)}
      </select>
@@ -1072,8 +1096,8 @@ export default function Dashboard({profile,onLogout}){
        const status = invoiceStatus(invoice)
        const open = isOpenStatement(invoice)
        return (
-        <tr key={invoice.id} data-inactive={invoice.archived || undefined}>
-         <td data-label="Statement no."><b>{invoice.invoice_number}</b></td>
+        <tr key={invoice.id} className="statement-row" data-inactive={invoice.archived || undefined} onClick={rowOpen(() => openStatement(invoice))}>
+         <td data-label="Statement no."><button type="button" className="row-open" title="Show billing statement details"><b>{invoice.invoice_number}</b></button></td>
          <td data-label="Project">{invoice.deal_title ?? invoice.project}<small>{invoice.milestone_title}</small></td>
          <td data-label="Date issued">{date(invoice.issue_date)}</td>
          <td data-label="Due date">{date(invoice.due_date)}{open && <small><DueChip value={invoice.due_date} today={today} /></small>}</td>
@@ -1255,6 +1279,25 @@ export default function Dashboard({profile,onLogout}){
    onMarkPaid={statement => { setPaymentInvoice(statement); openBillingModal('payment') }}
    onCancelStatement={cancelStatement}
    onDownload={downloadInvoice}
+   onOpenStatement={openStatement}
+  />
+ )}
+ {drawerStatement && (
+  <StatementDrawer
+   statement={drawerStatement}
+   status={invoiceStatus(drawerStatement)}
+   today={today}
+   isAdmin={admin}
+   canCancel={isOpenStatement(drawerStatement) && (admin || drawerStatement.assigned_to === profile.uid)}
+   busy={billingBusy}
+   ownerName={personName(drawerStatement.assigned_to)}
+   issuedByName={personName(drawerStatement.issued_by_uid)}
+   formatDate={date}
+   onClose={() => setDrawerStatementId(null)}
+   onDownload={() => downloadInvoice(drawerStatement)}
+   onMarkPaid={() => { setPaymentInvoice(drawerStatement); openBillingModal('payment') }}
+   onCancel={() => cancelStatement(drawerStatement)}
+   onOpenContract={drawerStatement.deal_id ? () => openContract(drawerStatement.deal_id) : undefined}
   />
  )}
  {confirmAsk && <ConfirmDialog {...confirmAsk} onAnswer={answerConfirm} />}
