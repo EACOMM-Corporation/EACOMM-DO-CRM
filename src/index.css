@@ -1710,10 +1710,9 @@ html { font-size: 93.75%; }
   .app-shell .milestone-table td.num { text-align: right; }
   .app-shell .milestone-table td.num, .app-shell .milestone-table thead th.num .th-sort { padding-right: 28px; }
 
-  /* Company rows */
-  .app-shell .milestone-table tr.company-row th, .app-shell .milestone-table tr.company-row[data-open] th { padding: 10px 16px; background: var(--surface); border-top: 1px solid var(--panel-line); box-shadow: none; }
+  /* Company rows: the same grey band and hover as the Billing Statements client rows. */
+  .app-shell .milestone-table tr.company-row th, .app-shell .milestone-table tr.company-row[data-open] th { padding: 10px 16px; border-top: 1px solid var(--panel-line); box-shadow: none; }
   .app-shell .milestone-table tbody tr.company-row:first-child th { border-top: 0; }
-  .app-shell .milestone-table tr.company-row:hover th { background: #fafbfa; }
   .app-shell .milestone-table tr.company-row[data-open] th { border-bottom: 1px solid var(--line); }
   .app-shell .milestone-table .company-toggle { gap: 10px; }
   .app-shell .milestone-table .company-toggle b { font-size: var(--fs-md); font-weight: 700; }
